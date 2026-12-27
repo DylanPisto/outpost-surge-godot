@@ -5,6 +5,10 @@ enum State { NORMAL, SLIDING, MANTLING }
 
 const ANIM_GROUNDED: int = 1
 const ANIM_CROUCH_HELD: int = 2
+const ANIM_DASHING: int = 4
+const ANIM_DASH_PHASE: int = 8
+const MELEE_SPEED_REFERENCE: float = 9.6
+const BASE_RUN_CYCLE_RATE: float = 0.75
 # Key times within each existing jump clip, in hero roster order.
 const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0.46, 0.750), Vector3(0.295, 0.51, 0.750)]
 
@@ -23,8 +27,7 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var smoke_meter: float = 3.0
 
 @export_group("Core Movement")
-@export var walk_speed: float = 7.2
-@export var sprint_speed: float = 9.6
+@export var run_speed: float = 7.2
 @export var dash_speed: float = 14.5
 @export var dash_duration: float = 0.20
 @export var ground_accel: float = 13.5
@@ -122,6 +125,7 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var healer_air_dash_stamina_pct: float = 0.35
 @export var smoke_meter_max: float = 3.0
 @export var smoke_recharge_time: float = 1.5
+@export var forest_flight_speed: float = 9.6
 @export var smoke_flight_up_accel: float = 18.0
 @export var smoke_flight_max_vy: float = 7.5
 @export var combat_hover_window: float = 0.8
@@ -265,6 +269,9 @@ var _head_pitch: float = -0.10
 var _mantle_tween: Tween = null
 var _mantle_vault_dip: float = 0.0
 var _dash_timer: float = 0.0
+var _dash_pose_active: bool = false
+var _dash_pose_phase: int = 0
+var _shown_dash_phase: int = 0
 var _slide_cd_timer: float = 0.0
 var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
@@ -503,6 +510,8 @@ func _reset_gym_state() -> void:
 	position = _spawn_pos
 	velocity = Vector3.ZERO
 	state = State.NORMAL
+	_dash_timer = 0.0
+	_dash_pose_active = false
 	hp = max_hp
 	overshield = 0.0
 	overshield_time_left = 0.0
@@ -609,6 +618,19 @@ func _update_hero_animation(delta: float) -> void:
 	var crouch_held: bool = (flags & ANIM_CROUCH_HELD) != 0
 	var vertical_speed: float = hero_motion_sample.y
 	_anim_ground_speed = lerpf(_anim_ground_speed, hero_motion_sample.x, 1.0 - exp(-16.0 * delta))
+	if (flags & ANIM_DASHING) != 0 and state == State.NORMAL and _anim_player.has_animation("dash"):
+		var phase: int = flags & ANIM_DASH_PHASE
+		if _active_anim != "dash":
+			# A one-shot is paced by the dash duration; do not replay it while the flag is held.
+			_anim_player.speed_scale = 1.0
+			var dash_rate: float = (_anim_player.get_animation("dash").length - 0.025) / maxf(dash_duration, 0.01)
+			_anim_player.play("dash", 0.025, dash_rate)
+		elif phase != _shown_dash_phase:
+			_anim_player.seek(0.0, true)
+		_shown_dash_phase = phase
+		_active_anim = "dash"
+		_anim_prev_vy = vertical_speed
+		return
 	if not grounded and _anim_player.has_animation("jump"):
 		if _active_anim != "jump_air" or vertical_speed > _anim_prev_vy + 1.5:
 			_anim_launch_speed = maxf(jump_velocity, vertical_speed)
@@ -637,9 +659,9 @@ func _update_hero_animation(delta: float) -> void:
 	var desired: String = ""
 	var pace: float = 1.0
 	var hero_speed: float = float(hero.get("speed_mult", 1.0))
-	var jog_speed: float = walk_speed * hero_speed
-	var sprint_ref: float = sprint_speed * hero_speed
-	var run_gate: float = lerpf(jog_speed, sprint_ref, 0.12 if _active_anim == "run" else 0.32)
+	var run_ref: float = maxf(run_speed * hero_speed, 0.01)
+	# Actual ground speed drives cadence, including during the short dash burst.
+	var moving: bool = _anim_ground_speed > (0.30 if _active_anim in ["run", "walk"] else 0.45)
 	if state == State.SLIDING and _anim_player.has_animation("slide"):
 		desired = "slide"
 	elif is_blocking and _anim_player.has_animation("heavy_block"):
@@ -649,12 +671,13 @@ func _update_hero_animation(delta: float) -> void:
 		desired = "crouch_walk" if moving_low and _anim_player.has_animation("crouch_walk") else "crouch"
 		if desired == "crouch_walk":
 			pace = clampf(_anim_ground_speed / 1.9, 0.60, 1.50)
-	elif _anim_ground_speed > run_gate and _anim_player.has_animation("run"):
-		desired = "run"
-		pace = clampf(_anim_ground_speed / sprint_ref, 0.78, 1.42)
-	elif _anim_ground_speed > (0.30 if _active_anim == "walk" else 0.45) and _anim_player.has_animation("walk"):
-		desired = "walk"
-		pace = clampf(_anim_ground_speed / jog_speed, 0.52, 1.25)
+	elif moving:
+		if _anim_player.has_animation("run"):
+			desired = "run"
+			pace = clampf(BASE_RUN_CYCLE_RATE * _anim_ground_speed / run_ref, 0.55, 1.42)
+		elif _anim_player.has_animation("walk"):
+			desired = "walk"
+			pace = clampf(_anim_ground_speed / run_ref, 0.52, 1.25)
 
 	if desired.is_empty():
 		if _active_anim != "idle":
@@ -666,9 +689,13 @@ func _update_hero_animation(delta: float) -> void:
 				_anim_player.pause()
 		return
 	if _active_anim != desired or not _anim_player.is_playing():
+		var leaving_dash: bool = _active_anim == "dash"
 		_active_anim = desired
 		_anim_player.speed_scale = pace
-		_anim_player.play(desired, 0.09 if desired == "slide" else 0.13)
+		var blend_time: float = 0.04 if leaving_dash else 0.13
+		if desired == "slide":
+			blend_time = 0.045 if hero_id == 1 else 0.09
+		_anim_player.play(desired, blend_time)
 	else:
 		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, pace, 1.0 - exp(-13.0 * delta))
 
@@ -770,8 +797,8 @@ func _physics_process(delta: float) -> void:
 	elif hero_id == 2 and is_smoke_mode:
 		is_combat_hovering = false
 		floor_snap_length = 0.0
-		if input_active and Input.is_action_just_pressed("sprint"):
-			_try_sprint_dash(wish_dir)
+		if input_active and Input.is_action_just_pressed("dash"):
+			_try_dash(wish_dir)
 		_process_smoke_hover(delta, wish_dir)
 		move_and_slide()
 	else:
@@ -780,9 +807,10 @@ func _physics_process(delta: float) -> void:
 			is_combat_hovering = false
 			smoke_meter = minf(smoke_meter_max, smoke_meter + (smoke_meter_max / maxf(0.1, smoke_recharge_time)) * delta)
 
+		# Aegis uses the same Shift binding for Forest flight while airborne.
 		var healer_midair: bool = (hero_id == 2 and not is_on_floor() and not is_smoke_mode)
-		if input_active and Input.is_action_just_pressed("sprint") and state != State.MANTLING and not healer_midair:
-			_try_sprint_dash(wish_dir)
+		if input_active and Input.is_action_just_pressed("dash") and state != State.MANTLING and not healer_midair:
+			_try_dash(wish_dir)
 
 		match state:
 			State.NORMAL:
@@ -800,6 +828,8 @@ func _physics_process(delta: float) -> void:
 	var visual_flags: int = ANIM_GROUNDED if is_on_floor() else 0
 	if input_active and Input.is_action_pressed("crouch"):
 		visual_flags |= ANIM_CROUCH_HELD
+	if _dash_timer > 0.0 and _dash_pose_active and not is_bulldozer_charging and not is_shield_slamming:
+		visual_flags |= ANIM_DASHING | _dash_pose_phase
 	hero_motion_sample = Vector3(Vector2(displacement.x, displacement.z).length() / maxf(delta, 0.001), velocity.y, float(visual_flags))
 
 	if not is_on_floor() and is_on_wall_only():
@@ -1073,7 +1103,7 @@ func _handle_combat_inputs() -> void:
 	if Input.is_action_pressed("fire") and not is_blocking and not reloading and shot_cd <= 0.0:
 		_fire_weapon()
 
-func _try_sprint_dash(wish_dir: Vector3) -> void:
+func _try_dash(wish_dir: Vector3) -> void:
 	if _dash_cd_left > 0.01:
 		return
 	var dash_dir: Vector3 = wish_dir
@@ -1108,6 +1138,8 @@ func _try_sprint_dash(wish_dir: Vector3) -> void:
 		if not is_on_floor() and not is_smoke_mode:
 			velocity.y = maxf(velocity.y, 1.8)
 		_dash_timer = dash_duration
+	_dash_pose_active = true
+	_dash_pose_phase ^= ANIM_DASH_PHASE
 	if state == State.SLIDING:
 		state = State.NORMAL
 
@@ -1122,8 +1154,7 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 		return
 
 	if is_on_floor() or _coyote_timer > 0.0:
-		var sprinting: bool = input_active and Input.is_action_pressed("sprint")
-		var target_speed: float = (sprint_speed if sprinting else walk_speed) * spd_mult
+		var target_speed: float = run_speed * spd_mult
 		if is_blocking:
 			target_speed *= 0.60
 		if _dash_timer > 0.0:
@@ -1148,6 +1179,7 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 			_jump_buffer_timer = 0.0
 			_coyote_timer = 0.0
 			if _dash_timer > 0.0:
+				_dash_pose_active = false
 				var d_dir: Vector3 = horiz_vel.normalized() if horiz_speed > 0.2 else -global_transform.basis.z
 				d_dir.y = 0.0
 				d_dir = d_dir.normalized()
@@ -1163,12 +1195,12 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 			if _dash_timer > 0.0:
 				is_combat_hovering = false
 				velocity.y = lerpf(velocity.y, 0.0, minf(1.0, delta * 12.0))
-			elif input_active and Input.is_action_pressed("sprint") and smoke_meter > 0.001:
+			elif input_active and Input.is_action_pressed("dash") and smoke_meter > 0.001:
 				is_combat_hovering = false
 				smoke_meter = maxf(0.0, smoke_meter - delta)
 				velocity.y = clampf(velocity.y + (gravity + smoke_flight_up_accel) * delta, -2.0, smoke_flight_max_vy)
 				if wish_dir != Vector3.ZERO:
-					var fly_target: Vector3 = wish_dir * (sprint_speed * spd_mult)
+					var fly_target: Vector3 = wish_dir * (forest_flight_speed * spd_mult)
 					horiz_vel = horiz_vel.lerp(fly_target, clampf(air_accel * delta * 0.75, 0.0, 1.0))
 					velocity.x = horiz_vel.x
 					velocity.z = horiz_vel.z
@@ -1190,7 +1222,7 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 			velocity.y = lerpf(velocity.y, 0.0, minf(1.0, delta * 10.0))
 
 		if wish_dir != Vector3.ZERO:
-			var desired_air: Vector3 = wish_dir * maxf(horiz_speed, walk_speed * spd_mult)
+			var desired_air: Vector3 = wish_dir * maxf(horiz_speed, run_speed * spd_mult)
 			horiz_vel = horiz_vel.lerp(desired_air, clampf(air_accel * air_mult * delta * 0.48, 0.0, 1.0))
 			velocity.x = horiz_vel.x
 			velocity.z = horiz_vel.z
@@ -1209,11 +1241,12 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 			_jump_buffer_timer = 0.0
 			_double_jump_used = true
 			velocity.y = double_jump_velocity
-			if wish_dir != Vector3.ZERO and horiz_speed < walk_speed * spd_mult:
-				velocity.x = wish_dir.x * (walk_speed * spd_mult)
-				velocity.z = wish_dir.z * (walk_speed * spd_mult)
+			if wish_dir != Vector3.ZERO and horiz_speed < run_speed * spd_mult:
+				velocity.x = wish_dir.x * (run_speed * spd_mult)
+				velocity.z = wish_dir.z * (run_speed * spd_mult)
 
 func _enter_slide(horiz_vel: Vector3, wish_dir: Vector3) -> void:
+	_dash_pose_active = false
 	state = State.SLIDING
 	_slide_cd_timer = slide_cooldown
 	var dir: Vector3 = horiz_vel.normalized() if horiz_vel.length_squared() > 0.001 else wish_dir
@@ -1379,10 +1412,10 @@ func _perform_melee() -> void:
 	velocity.z = fwd.z * lunge_speed
 	_fov_pulse = maxf(_fov_pulse, 3.5)
 
-	var is_bash: bool = (hero_id == 0) and (is_blocking or Input.is_action_pressed("sprint") or _dash_timer > 0.0 or state == State.SLIDING)
+	var is_bash: bool = (hero_id == 0) and (is_blocking or _dash_timer > 0.0 or state == State.SLIDING)
 	var cd_mult: float = enraged_bash_cd_mult if (is_bash and is_enraged) else 1.0
 	melee_cd_left = melee_cd * cd_mult
-	var speed_ratio: float = clampf(cur_h / maxf(1.0, sprint_speed), 0.0, 1.5)
+	var speed_ratio: float = clampf(cur_h / MELEE_SPEED_REFERENCE, 0.0, 1.5)
 	var cone_r: float = lerpf(bash_min_radius, bash_max_radius, speed_ratio) if is_bash else melee_range
 	var hero_col: Color = hero.get("color", Color.WHITE) as Color
 	VfxManager.spawn_cone_arc(get_parent(), global_position + Vector3(0.0, 1.05, 0.0), fwd, cone_r, melee_arc_deg, Color(1.0, 0.68, 0.20) if is_bash else hero_col, 0.22)
@@ -1407,7 +1440,7 @@ func _server_request_melee_rpc(origin: Vector3, fwd: Vector3, cur_h: float, is_b
 	var flat_fwd: Vector3 = Vector3(fwd.x, 0.0, fwd.z).normalized()
 	if flat_fwd.length_squared() < 0.001:
 		flat_fwd = Vector3.FORWARD
-	var speed_ratio: float = clampf(cur_h / maxf(1.0, sprint_speed), 0.0, 1.5)
+	var speed_ratio: float = clampf(cur_h / MELEE_SPEED_REFERENCE, 0.0, 1.5)
 	var cone_r: float = lerpf(bash_min_radius, bash_max_radius, speed_ratio) if is_bash else melee_range
 	var dmg: float = lerpf(bash_min_dmg, bash_max_dmg, speed_ratio) if is_bash else melee_dmg
 	var min_dot: float = cos(deg_to_rad(melee_arc_deg * 0.5))
@@ -1757,7 +1790,7 @@ func _process_bulldozer_charge(delta: float, wish_dir: Vector3) -> void:
 		steer_target = steer_target.normalized()
 		_bulldozer_dir = _bulldozer_dir.slerp(steer_target, clampf(bulldozer_steer_rate * delta, 0.0, 1.0)).normalized()
 
-	var charge_spd: float = walk_speed * _get_effective_speed_mult() * bulldozer_speed_mult
+	var charge_spd: float = run_speed * _get_effective_speed_mult() * bulldozer_speed_mult
 	velocity.x = _bulldozer_dir.x * charge_spd
 	velocity.z = _bulldozer_dir.z * charge_spd
 	if not is_on_floor():
@@ -1866,8 +1899,8 @@ func _process_shield_slam(delta: float, wish_dir: Vector3) -> void:
 	if _shield_slam_windup_left <= 0.0:
 		velocity.y = minf(velocity.y, -18.0)
 	if wish_dir != Vector3.ZERO:
-		velocity.x = lerpf(velocity.x, wish_dir.x * walk_speed * 0.65, clampf(delta * 6.0, 0.0, 1.0))
-		velocity.z = lerpf(velocity.z, wish_dir.z * walk_speed * 0.65, clampf(delta * 6.0, 0.0, 1.0))
+		velocity.x = lerpf(velocity.x, wish_dir.x * run_speed * 0.65, clampf(delta * 6.0, 0.0, 1.0))
+		velocity.z = lerpf(velocity.z, wish_dir.z * run_speed * 0.65, clampf(delta * 6.0, 0.0, 1.0))
 
 func _post_shield_slam_physics_step() -> void:
 	if _shield_slam_windup_left <= 0.0 and is_on_floor():
@@ -2124,8 +2157,7 @@ func _process_smoke_hover(delta: float, wish_dir: Vector3) -> void:
 		velocity.y = maxf(velocity.y - gravity * 0.35 * delta, -4.0)
 
 	var spd_mult: float = _get_effective_speed_mult()
-	var sprinting: bool = Input.is_action_pressed("sprint")
-	var target_spd: float = (sprint_speed if sprinting else walk_speed) * spd_mult
+	var target_spd: float = run_speed * spd_mult
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	if _dash_timer > 0.0:
 		target_spd = maxf(target_spd, dash_speed * spd_mult)
@@ -2275,7 +2307,7 @@ func _update_camera_feel(delta: float) -> void:
 		target_roll = clampf(-lat_speed * 0.0035, -0.04, 0.04)
 	head.rotation.z = lerpf(head.rotation.z, target_roll, minf(1.0, delta * 12.0))
 
-	var speed_ratio: float = clampf((horiz_vel.length() - walk_speed) / maxf(1.0, dash_speed - walk_speed), 0.0, 1.0)
+	var speed_ratio: float = clampf((horiz_vel.length() - run_speed) / maxf(1.0, dash_speed - run_speed), 0.0, 1.0)
 	var target_fov: float = lerpf(base_fov, fast_fov, speed_ratio) + _fov_pulse
 	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 10.0))
 	camera_arm.spring_length = lerpf(camera_arm.spring_length, lerpf(3.7, 4.35, speed_ratio), minf(1.0, delta * 8.0))
@@ -2368,7 +2400,7 @@ func _update_hud() -> void:
 			smoke_label.text = "[SHIFT] FLY: %.1f / %.1fs · [HOLD SPACE] HOVER" % [smoke_meter, smoke_meter_max]
 			smoke_label.modulate = Color(0.36, 0.94, 0.60)
 
-	var bash_primed: bool = (hero_id == 0) and (is_blocking or Input.is_action_pressed("sprint") or _dash_timer > 0.0 or state == State.SLIDING)
+	var bash_primed: bool = (hero_id == 0) and (is_blocking or _dash_timer > 0.0 or state == State.SLIDING)
 	if melee_cd_left <= 0.01:
 		melee_label.text = "[X/MMB] SHIELD BASH: READY" if bash_primed else "[X/MMB] MELEE: READY"
 		melee_label.modulate = Color(1.0, 0.72, 0.24) if bash_primed else Color(0.45, 0.96, 0.56)

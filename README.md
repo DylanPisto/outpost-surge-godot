@@ -9,7 +9,7 @@ Godot 4.3 3D listen-server co-op greybox built strictly to [AGENTS.md](AGENTS.md
 | `move_left` / `move_right` | `A` / `D` |
 | `jump` | `Space` (Jump · Double Jump · Dash-Jump · Held in-air at ledge = Smooth Curved Mantle · Wall = Controlled Wall-Jump) |
 | `crouch` | `Ctrl` or `C` (Hold while moving fast = Fluid Slide; `Space` while sliding = `1.15x` Slide-Jump; Infinite Ammo while sliding) |
-| `sprint` | `Shift` (Tap = Stamina Dash `1.0` bar · Hold = Sprint) |
+| Dash / Aegis flight | `Shift` (dash once per press, costs `1.0` stamina bar; Aegis in airborne Forest stance: hold to fly using the Smoke Meter, or hold `Space` to hover) |
 | `fire` / `reload` | `LMB` / `R` (Heavy Shotgun / Dual Crossbows / Heavy LMG; orange heads = `1.5x` crit) |
 | `melee` | `X` or `MMB` (`1.8s` CD forward lunge, cancels reload; Tank uses velocity-scaled Shield Bash) |
 | `defense` | `RMB` (**Phantom / Aegis:** `0.45s` Perfect Parry deflects orbs & refunds `+1` Stamina + Melee reset, short `0.10s` CD on hit vs `3.5s` whiff CD <br> **Vanguard:** Hold Heavy Block absorbing frontal hits from `500` Shield Pool) |
