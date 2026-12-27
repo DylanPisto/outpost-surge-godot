@@ -1,4 +1,4 @@
-[gd_scene load_steps=8 format=3 uid="uid://d3playercoop01"]
+[gd_scene load_steps=9 format=3 uid="uid://d3playercoop01"]
 
 [ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_player"]
 
@@ -15,6 +15,9 @@ outer_radius = 0.84
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_bulldozer"]
 size = Vector3(2.4, 2, 2.2)
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_wraith"]
+radius = 1.35
 
 [sub_resource type="SphereMesh" id="SphereMesh_exhaust"]
 radius = 0.22
@@ -63,6 +66,12 @@ properties/12/replication_mode = 1
 properties/13/path = NodePath(".:smoke_meter")
 properties/13/spawn = true
 properties/13/replication_mode = 2
+properties/14/path = NodePath(".:is_bullet_tempest")
+properties/14/spawn = true
+properties/14/replication_mode = 2
+properties/15/path = NodePath(".:is_overdrive")
+properties/15/spawn = true
+properties/15/replication_mode = 2
 
 [node name="Player" type="CharacterBody3D"]
 collision_layer = 2
@@ -89,6 +98,14 @@ collision_mask = 4
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="BulldozerHitbox"]
 shape = SubResource("BoxShape3D_bulldozer")
+
+[node name="WraithOverlapArea" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0)
+collision_layer = 0
+collision_mask = 4
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WraithOverlapArea"]
+shape = SubResource("SphereShape3D_wraith")
 
 [node name="BlockBarrier" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, -0.82)
@@ -292,7 +309,7 @@ anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 18.0
-offset_top = -232.0
+offset_top = -256.0
 offset_right = 370.0
 offset_bottom = -18.0
 grow_vertical = 0
@@ -340,6 +357,19 @@ custom_minimum_size = Vector2(0, 10)
 layout_mode = 2
 max_value = 3.0
 value = 3.0
+show_percentage = false
+
+[node name="MomentumLabel" type="Label" parent="PlayerHud/BottomLeft/VBox"]
+visible = false
+layout_mode = 2
+text = "MOMENTUM: 0 / 100"
+
+[node name="MomentumBar" type="ProgressBar" parent="PlayerHud/BottomLeft/VBox"]
+visible = false
+custom_minimum_size = Vector2(0, 10)
+layout_mode = 2
+max_value = 100.0
+value = 0.0
 show_percentage = false
 
 [node name="MeleeLabel" type="Label" parent="PlayerHud/BottomLeft/VBox"]

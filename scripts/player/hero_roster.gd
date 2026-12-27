@@ -64,6 +64,7 @@ const HEROES: Array[Dictionary] = [
 		"pellets": 1,
 		"spread_deg": 1.6,
 		"fire_interval": 0.10,
+		"proj_speed": 55.0,
 		"dmg": 22.0,
 		"reload": 1.12,
 		"color": Color(0.16, 0.86, 1.0),

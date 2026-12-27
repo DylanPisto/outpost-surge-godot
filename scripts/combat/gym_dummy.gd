@@ -12,6 +12,7 @@ extends CharacterBody3D
 @export_group("Shared Debuffs (Step 1)")
 @export var corruption_duration: float = 6.0
 @export var corruption_damage_mult: float = 1.25
+@export var boss_milestone_chunk: float = 120.0
 
 var health: float = 250.0
 var stagger_timer: float = 0.0
@@ -32,6 +33,7 @@ var _carry_override_timer: float = 0.0
 var _carry_vel: Vector3 = Vector3.ZERO
 var _poison_stacks: Array[Dictionary] = []
 var _poison_tick_accum: float = 0.0
+var _boss_milestone_accum: float = 0.0
 
 var _torso_mat: StandardMaterial3D
 var _head_mat: StandardMaterial3D
@@ -180,7 +182,8 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 	_time_since_hit = 0.0
 	_flash_timer = 0.10
 	_was_crit = is_crit
-	if was_alive and health <= 0.01:
+	var killed_now: bool = was_alive and health <= 0.01
+	if killed_now:
 		_time_since_depleted = 0.0
 	if stagger_sec > stagger_timer:
 		stagger_timer = stagger_sec
@@ -188,6 +191,7 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 
 	if attacker_peer > 0 and final_dmg > 0.0:
 		add_threat(attacker_peer, final_dmg)
+		_notify_attacker_momentum(attacker_peer, final_dmg, killed_now)
 
 	var pop_pos: Vector3 = hit_pos if hit_pos != Vector3.ZERO else (global_position + Vector3(0.0, 1.8, 0.0))
 	var pop_col: Color = Color(0.82, 0.42, 1.0) if corruption_time_left > 0.0 else (Color(1.0, 0.45, 0.15) if is_crit else Color(0.95, 0.98, 1.0))
@@ -198,6 +202,27 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 		_emit_popup(global_position + Vector3(0.0, 2.35, 0.0), "STAGGERED!", Color(1.0, 0.85, 0.25))
 
 	_broadcast_status()
+
+func _find_player_by_peer(peer_id: int) -> Node:
+	if peer_id <= 0:
+		return null
+	for p_node: Node in get_tree().get_nodes_in_group("player"):
+		if p_node != null and is_instance_valid(p_node) and p_node.get_multiplayer_authority() == peer_id:
+			return p_node
+	return null
+
+func _notify_attacker_momentum(attacker_peer: int, dealt_dmg: float, killed: bool) -> void:
+	var p_node: Node = _find_player_by_peer(attacker_peer)
+	if p_node == null:
+		return
+	if is_heavy and dealt_dmg > 0.0 and boss_milestone_chunk > 1.0:
+		_boss_milestone_accum += dealt_dmg
+		while _boss_milestone_accum >= boss_milestone_chunk:
+			_boss_milestone_accum -= boss_milestone_chunk
+			if p_node.has_method("on_server_boss_milestone"):
+				p_node.call("on_server_boss_milestone", self)
+	if killed and p_node.has_method("on_server_enemy_killed"):
+		p_node.call("on_server_enemy_killed", self)
 
 func _emit_popup(pos: Vector3, text: String, color: Color) -> void:
 	if multiplayer.has_multiplayer_peer():
@@ -247,8 +272,11 @@ func _physics_process(delta: float) -> void:
 			status_dirty = true
 
 	if not _poison_stacks.is_empty():
+		var dot_peer: int = 0
 		for i: int in range(_poison_stacks.size() - 1, -1, -1):
 			var st: Dictionary = _poison_stacks[i]
+			if dot_peer == 0:
+				dot_peer = int(st.get("peer", 0))
 			var left: float = float(st.get("left", 0.0)) - delta
 			if left <= 0.0:
 				_poison_stacks.remove_at(i)
@@ -262,10 +290,14 @@ func _physics_process(delta: float) -> void:
 			if corruption_time_left > 0.0:
 				tick_dmg *= corruption_damage_mult
 			_poison_tick_accum = 0.0
+			var was_alive_dot: bool = health > 0.01
 			health = maxf(0.0, health - tick_dmg)
 			_time_since_hit = 0.0
-			if health <= 0.01:
+			var dot_killed: bool = was_alive_dot and health <= 0.01
+			if dot_killed:
 				_time_since_depleted = 0.0
+			if dot_peer > 0:
+				_notify_attacker_momentum(dot_peer, tick_dmg, dot_killed)
 			status_dirty = true
 	else:
 		_poison_tick_accum = 0.0
@@ -282,6 +314,7 @@ func _physics_process(delta: float) -> void:
 			_poison_stacks.clear()
 			poison_total_dps = 0.0
 			_carry_override_timer = 0.0
+			_boss_milestone_accum = 0.0
 			reset_aggro()
 			status_dirty = true
 	elif _time_since_hit >= 2.8 and health < max_health:

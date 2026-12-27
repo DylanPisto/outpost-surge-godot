@@ -57,9 +57,15 @@ func _physics_process(delta: float) -> void:
 		q.collide_with_areas = true
 		q.collide_with_bodies = true
 		q.collision_mask = (1 | 4) if is_deflected else (1 | 2 | 8)
+		var excl: Array[RID] = []
 		if owner_node != null and is_instance_valid(owner_node) and owner_node is CollisionObject3D:
 			var col_owner: CollisionObject3D = owner_node as CollisionObject3D
-			q.exclude = [col_owner.get_rid()]
+			excl.append(col_owner.get_rid())
+		if not is_deflected:
+			for p_node: Node in get_tree().get_nodes_in_group("player"):
+				if p_node != null and is_instance_valid(p_node) and (p_node is CollisionObject3D) and bool(p_node.get("is_wraith_smoke")):
+					excl.append((p_node as CollisionObject3D).get_rid())
+		q.exclude = excl
 		var hit: Dictionary = space.intersect_ray(q)
 
 		if not hit.is_empty():

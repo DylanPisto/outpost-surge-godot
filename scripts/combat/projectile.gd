@@ -10,6 +10,7 @@ var attacker_peer: int = 1
 var poison_dps: float = 0.0
 var poison_duration: float = 0.0
 var corruption_chance: float = 0.0
+var corruption_duration: float = 6.0
 
 var _mesh: MeshInstance3D
 
@@ -23,7 +24,8 @@ func setup(
 	p_peer: int = 1,
 	p_poison_dps: float = 0.0,
 	p_poison_dur: float = 0.0,
-	p_corruption_chance: float = 0.0
+	p_corruption_chance: float = 0.0,
+	p_corruption_dur: float = 6.0
 ) -> void:
 	position = start_pos
 	var norm_dir: Vector3 = dir.normalized() if dir.length_squared() > 0.0001 else Vector3.FORWARD
@@ -35,6 +37,7 @@ func setup(
 	poison_dps = p_poison_dps
 	poison_duration = p_poison_dur
 	corruption_chance = p_corruption_chance
+	corruption_duration = p_corruption_dur
 
 func _ready() -> void:
 	_mesh = MeshInstance3D.new()
@@ -87,7 +90,7 @@ func _physics_process(delta: float) -> void:
 			if poison_dps > 0.0 and col.has_method("apply_poison_dot"):
 				col.call("apply_poison_dot", poison_dps, poison_duration, attacker_peer)
 			if corruption_chance > 0.0 and randf() <= corruption_chance and col.has_method("apply_corruption"):
-				col.call("apply_corruption", 6.0)
+				col.call("apply_corruption", corruption_duration)
 			if owner_node != null and is_instance_valid(owner_node):
 				if owner_node.has_method("notify_damage_dealt"):
 					owner_node.call("notify_damage_dealt")

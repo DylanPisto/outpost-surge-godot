@@ -23,6 +23,8 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var is_enraged: bool = false
 @export var is_smoke_mode: bool = false
 @export var is_wraith_smoke: bool = false
+@export var is_bullet_tempest: bool = false
+@export var is_overdrive: bool = false
 @export var kinetic_stacks: int = 0
 # Presentation only: measured horizontal speed, vertical speed, and ground/crouch flags.
 @export var hero_motion_sample: Vector3 = Vector3(0.0, 0.0, float(ANIM_GROUNDED))
@@ -50,7 +52,7 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var stamina_regen_rate: float = 0.62
 @export var dash_stamina_cost: float = 1.0
 @export var double_jump_stamina_cost: float = 1.0
-@export var allow_wall_jump: bool = false
+@export var allow_wall_jump: bool = true
 @export var allow_wall_mantle: bool = false
 
 @export_group("Slide & Slide-Jump")
@@ -72,7 +74,12 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var wall_jump_steer_speed: float = 8.0
 @export var wall_jump_damp: float = 0.85
 @export var wall_jump_max_speed: float = 8.0
-@export var wall_coyote_time: float = 0.12
+@export var wall_coyote_time: float = 0.16
+@export var wall_jump_keep_momentum: float = 0.7
+@export var wall_jump_same_wall_lockout: float = 0.35
+@export var wall_jump_weight_influence: float = 0.5
+@export var wall_jump_fov_pulse: float = 4.0
+@export var wall_jump_stamina_cost: float = 0.0
 
 @export_group("Two-Phase Mantle")
 @export var mantle_lift_time: float = 0.22
@@ -171,6 +178,30 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var venom_dot_dps: float = 10.0
 @export var venom_dot_duration: float = 3.0
 
+@export_group("DPS Passive & Abilities")
+@export var dual_crossbow_shots_per_sec: float = 10.0
+@export var dual_crossbow_proj_speed: float = 55.0
+@export var phase_blink_max_charges: int = 3
+@export var phase_blink_recharge: float = 4.0
+@export var phase_blink_distance: float = 9.0
+@export var wraith_smoke_cd: float = 11.0
+@export var wraith_smoke_duration: float = 2.5
+@export var wraith_smoke_speed_bonus: float = 0.25
+@export var corruption_debuff_duration: float = 6.0
+@export var momentum_meter_max: float = 100.0
+@export var momentum_per_kill: float = 20.0
+@export var momentum_per_boss_milestone: float = 15.0
+@export var overdrive_duration: float = 8.0
+@export var overdrive_speed_bonus: float = 0.30
+@export var overdrive_slide_friction_mult: float = 0.50
+@export var bullet_tempest_cd: float = 24.0
+@export var bullet_tempest_duration: float = 4.5
+@export var bullet_tempest_move_mult: float = 0.50
+@export var bullet_tempest_range: float = 10.0
+@export var bullet_tempest_fire_interval: float = 0.09
+@export var bullet_tempest_evasion: float = 0.65
+@export var bullet_tempest_corruption_chance: float = 0.25
+
 @export_group("Camera Feel")
 @export var base_fov: float = 80.0
 @export var fast_fov: float = 91.0
@@ -181,6 +212,7 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @onready var parry_aura: MeshInstance3D = $ParryAura
 @onready var exhaust_flame: MeshInstance3D = $ExhaustFlame
 @onready var bulldozer_hitbox: Area3D = $BulldozerHitbox
+@onready var wraith_overlap_area: Area3D = $WraithOverlapArea
 @onready var head: Node3D = $Head
 @onready var camera_arm: SpringArm3D = $Head/CameraArm
 @onready var camera: Camera3D = $Head/CameraArm/Camera3D
@@ -212,6 +244,8 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @onready var kinetic_label: Label = $PlayerHud/BottomLeft/VBox/KineticLabel
 @onready var smoke_label: Label = $PlayerHud/BottomLeft/VBox/SmokeLabel
 @onready var smoke_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/SmokeBar
+@onready var momentum_label: Label = $PlayerHud/BottomLeft/VBox/MomentumLabel
+@onready var momentum_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/MomentumBar
 @onready var melee_label: Label = $PlayerHud/BottomLeft/VBox/MeleeLabel
 @onready var defense_label: Label = $PlayerHud/BottomLeft/VBox/DefenseLabel
 @onready var shield_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/ShieldBar
@@ -234,7 +268,6 @@ var shot_cd: float = 0.0
 var overshield_time_left: float = 0.0
 var overshield_max_display: float = 100.0
 var is_shield_slamming: bool = false
-var is_bullet_tempest: bool = false
 var is_bulldozer_charging: bool = false
 
 var _kinetic_hold_left: float = 0.0
@@ -270,6 +303,24 @@ var _phantom_dir: Vector3 = Vector3.FORWARD
 var _phantom_hit_ids: Dictionary = {}
 var _entity_seq: int = 0
 
+var momentum_meter: float = 0.0
+var phase_blink_charges: int = 3
+var _phase_blink_recharge_left: float = 0.0
+var _wraith_smoke_left: float = 0.0
+var _wraith_smoke_cd_left: float = 0.0
+var _server_wraith_smoke_cd_left: float = 0.0
+var _wraith_corrupted_ids: Dictionary = {}
+var _overdrive_left: float = 0.0
+var _bullet_tempest_left: float = 0.0
+var _bullet_tempest_cd_left: float = 0.0
+var _server_bullet_tempest_cd_left: float = 0.0
+var _tempest_fire_accum: float = 0.0
+var _tempest_spin_angle: float = 0.0
+var _tempest_target_cursor: int = 0
+var _left_crossbow_next: bool = true
+var _visual_meshes: Array[MeshInstance3D] = []
+var _shown_wraith_transparency: bool = false
+
 var stamina_bars: float = 3.0
 var _stamina_delay_timer: float = 0.0
 var _stamina_fail_flash: float = 0.0
@@ -288,6 +339,8 @@ var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
 var _wall_coyote_timer: float = 0.0
 var _last_wall_normal: Vector3 = Vector3.ZERO
+var _last_wall_jump_normal: Vector3 = Vector3.ZERO
+var _wall_jump_lockout_left: float = 0.0
 var _double_jump_used: bool = false
 var _was_on_floor: bool = false
 var _was_on_floor_prev: bool = false
@@ -489,6 +542,42 @@ func _reset_healer_state() -> void:
 	collision_layer = 2
 	collision_mask = 5
 	floor_snap_length = 0.45
+	_reset_dps_state()
+
+func _reset_dps_state() -> void:
+	phase_blink_charges = phase_blink_max_charges
+	_phase_blink_recharge_left = 0.0
+	is_wraith_smoke = false
+	_wraith_smoke_left = 0.0
+	_wraith_smoke_cd_left = 0.0
+	_server_wraith_smoke_cd_left = 0.0
+	_wraith_corrupted_ids.clear()
+	momentum_meter = 0.0
+	is_overdrive = false
+	_overdrive_left = 0.0
+	is_bullet_tempest = false
+	_bullet_tempest_left = 0.0
+	_bullet_tempest_cd_left = 0.0
+	_server_bullet_tempest_cd_left = 0.0
+	_tempest_fire_accum = 0.0
+	_tempest_spin_angle = 0.0
+	_tempest_target_cursor = 0
+	_left_crossbow_next = true
+	collision_mask = 5
+	_apply_wraith_visual_transparency(false)
+
+func _collect_mesh_instances(node: Node, out_list: Array[MeshInstance3D]) -> void:
+	if node is MeshInstance3D:
+		out_list.append(node as MeshInstance3D)
+	for ch: Node in node.get_children():
+		_collect_mesh_instances(ch, out_list)
+
+func _apply_wraith_visual_transparency(active: bool) -> void:
+	_shown_wraith_transparency = active
+	var alpha_t: float = 0.62 if active else 0.0
+	for mi: MeshInstance3D in _visual_meshes:
+		if mi != null and is_instance_valid(mi):
+			mi.transparency = alpha_t
 
 func _rebuild_hero_model() -> void:
 	_loaded_hero_id = hero_id
@@ -503,6 +592,8 @@ func _rebuild_hero_model() -> void:
 	_block_upper_blend = 0.0
 	_pre_aim_bones.clear()
 	_pre_aim_rots.clear()
+	_visual_meshes.clear()
+	_shown_wraith_transparency = false
 	_active_anim = ""
 	_anim_ground_speed = 0.0
 	hero = HeroRoster.get_hero(hero_id)
@@ -521,6 +612,7 @@ func _rebuild_hero_model() -> void:
 				inst.rotation.y = PI
 				inst.scale = Vector3.ONE * model_scale
 				visual_root.add_child(inst)
+				_collect_mesh_instances(inst, _visual_meshes)
 				_skeleton = _find_skeleton(inst)
 				if _skeleton != null:
 					_bone_spine_01 = _skeleton.find_bone("spine_01")
@@ -549,6 +641,7 @@ func _rebuild_hero_model() -> void:
 	mat.albedo_color = hero["color"] as Color
 	mi.material_override = mat
 	visual_root.add_child(mi)
+	_visual_meshes.append(mi)
 
 func _find_skeleton(node: Node) -> Skeleton3D:
 	if node is Skeleton3D:
@@ -706,6 +799,34 @@ func notify_damage_dealt() -> void:
 func _client_notify_damage_dealt_rpc() -> void:
 	time_since_last_damage_dealt = 0.0
 
+func grant_momentum(amount: float) -> void:
+	if not _is_server_or_solo() or hero_id != 1 or amount <= 0.0:
+		return
+	var prev: float = momentum_meter
+	momentum_meter = clampf(momentum_meter + amount, 0.0, momentum_meter_max)
+	if is_multiplayer_authority():
+		if prev < momentum_meter_max - 0.01 and momentum_meter >= momentum_meter_max - 0.01:
+			_trigger_callout("KILLSTREAK OVERDRIVE READY! [PRESS E]")
+	elif multiplayer.has_multiplayer_peer() and get_multiplayer_authority() in multiplayer.get_peers():
+		_client_sync_momentum_rpc.rpc_id(get_multiplayer_authority(), momentum_meter)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _client_sync_momentum_rpc(new_meter: float) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
+	var prev: float = momentum_meter
+	momentum_meter = clampf(new_meter, 0.0, momentum_meter_max)
+	if prev < momentum_meter_max - 0.01 and momentum_meter >= momentum_meter_max - 0.01:
+		_trigger_callout("KILLSTREAK OVERDRIVE READY! [PRESS E]")
+
+func on_server_enemy_killed(_enemy: Node) -> void:
+	if hero_id == 1:
+		grant_momentum(momentum_per_kill)
+
+func on_server_boss_milestone(_enemy: Node) -> void:
+	if hero_id == 1:
+		grant_momentum(momentum_per_boss_milestone)
+
 func _get_hero_gravity() -> float:
 	return gravity * float(hero.get("gravity_mult", 1.0))
 
@@ -716,6 +837,13 @@ func _process(delta: float) -> void:
 	if _loaded_hero_id != hero_id:
 		_rebuild_hero_model()
 
+	var wraith_active: bool = (hero_id == 1 and is_wraith_smoke)
+	if wraith_active != _shown_wraith_transparency:
+		_apply_wraith_visual_transparency(wraith_active)
+	var desired_mask: int = 1 if wraith_active else 5
+	if collision_mask != desired_mask:
+		collision_mask = desired_mask
+
 	_update_visual_rig(delta)
 
 	block_barrier.visible = is_blocking or is_bulldozer_charging
@@ -723,21 +851,26 @@ func _process(delta: float) -> void:
 	if parry_aura.visible:
 		parry_aura.rotate_z(delta * 10.0)
 
-	var show_exhaust: bool = (hero_id == 0 and (kinetic_stacks > 0 or is_enraged or is_bulldozer_charging)) or (hero_id == 2 and (is_smoke_mode or is_combat_hovering))
+	var dps_aura: bool = (hero_id == 1 and (is_wraith_smoke or is_overdrive or is_bullet_tempest))
+	var show_exhaust: bool = (hero_id == 0 and (kinetic_stacks > 0 or is_enraged or is_bulldozer_charging)) or (hero_id == 2 and (is_smoke_mode or is_combat_hovering)) or dps_aura
 	exhaust_flame.visible = show_exhaust
 	if show_exhaust:
 		var pulse: float = 1.0 + 0.14 * sin(float(Time.get_ticks_msec()) * 0.024)
 		var stack_scale: float = (0.45 + 0.11 * float(kinetic_stacks)) * (1.25 if is_enraged else 1.0)
 		if hero_id == 2:
 			stack_scale = 0.95 if is_smoke_mode else 0.58
+		elif hero_id == 1:
+			stack_scale = 1.15 if (is_wraith_smoke or is_bullet_tempest) else 0.82
 		exhaust_flame.scale = Vector3(stack_scale, stack_scale, stack_scale * 1.6) * pulse
 		if _exhaust_mat != null:
 			var flame_col: Color = Color(1.0, 0.85, 0.22, 0.94) if is_enraged else Color(1.0, 0.44, 0.12, 0.88)
 			if hero_id == 2:
 				flame_col = Color(0.55, 0.22, 0.88, 0.86) if is_smoke_mode else Color(0.24, 0.92, 0.55, 0.84)
+			elif hero_id == 1:
+				flame_col = Color(0.66, 0.28, 0.98, 0.84) if is_wraith_smoke else Color(0.18, 0.92, 1.0, 0.90)
 			_exhaust_mat.albedo_color = flame_col
 			_exhaust_mat.emission = flame_col
-			_exhaust_mat.emission_energy_multiplier = 3.2 if is_enraged else 2.0
+			_exhaust_mat.emission_energy_multiplier = 3.2 if (is_enraged or is_bullet_tempest) else 2.2
 
 	_update_hero_animation(delta)
 
@@ -776,26 +909,31 @@ func _update_visual_rig(delta: float) -> void:
 	var bob_amp: float = float(hero.get("float_bob_amp", 0.0))
 	var bob_freq: float = float(hero.get("float_bob_freq", 0.0))
 
-	var target_yaw: float = 0.0
-	if state == State.SLIDING and horiz_spd > 0.5:
+	if hero_id == 1 and is_bullet_tempest:
 		_anim_backpedaling = false
-		target_yaw = atan2(-right_spd, fwd_spd)
-	elif dir_spd > 0.28:
-		if dir_fwd < -0.38 * dir_spd:
-			_anim_backpedaling = true
-		elif dir_fwd > -0.12 * dir_spd:
-			_anim_backpedaling = false
-		var max_strafe_yaw: float = deg_to_rad(32.0) if is_blocking else deg_to_rad(74.0)
-		var max_back_yaw: float = deg_to_rad(28.0) if is_blocking else deg_to_rad(48.0)
-		if not _anim_backpedaling:
-			target_yaw = clampf(atan2(-dir_right, maxf(0.12, dir_fwd)), -max_strafe_yaw, max_strafe_yaw)
-		else:
-			target_yaw = clampf(atan2(dir_right, maxf(0.12, -dir_fwd)), -max_back_yaw, max_back_yaw)
+		_tempest_spin_angle = wrapf(_tempest_spin_angle + delta * TAU * 3.2, -PI, PI)
+		visual_root.rotation.y = _tempest_spin_angle
 	else:
-		_anim_backpedaling = false
+		var target_yaw: float = 0.0
+		if state == State.SLIDING and horiz_spd > 0.5:
+			_anim_backpedaling = false
+			target_yaw = atan2(-right_spd, fwd_spd)
+		elif dir_spd > 0.28:
+			if dir_fwd < -0.38 * dir_spd:
+				_anim_backpedaling = true
+			elif dir_fwd > -0.12 * dir_spd:
+				_anim_backpedaling = false
+			var max_strafe_yaw: float = deg_to_rad(32.0) if is_blocking else deg_to_rad(74.0)
+			var max_back_yaw: float = deg_to_rad(28.0) if is_blocking else deg_to_rad(48.0)
+			if not _anim_backpedaling:
+				target_yaw = clampf(atan2(-dir_right, maxf(0.12, dir_fwd)), -max_strafe_yaw, max_strafe_yaw)
+			else:
+				target_yaw = clampf(atan2(dir_right, maxf(0.12, -dir_fwd)), -max_back_yaw, max_back_yaw)
+		else:
+			_anim_backpedaling = false
 
-	var yaw_alpha: float = 1.0 - exp(-turn_rate * delta)
-	visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, yaw_alpha)
+		var yaw_alpha: float = 1.0 - exp(-turn_rate * delta)
+		visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, yaw_alpha)
 
 	var fallback_slide: bool = state == State.SLIDING and (_anim_player == null or not _anim_player.has_animation("slide"))
 	var target_scale_y: float = 0.65 if fallback_slide else 1.0
@@ -1125,7 +1263,8 @@ func _physics_process(delta: float) -> void:
 		_prev_air_vy = maxf(0.0, -velocity.y)
 		_coyote_timer = maxf(0.0, _coyote_timer - delta)
 		_wall_coyote_timer = maxf(0.0, _wall_coyote_timer - delta)
-		if is_on_wall_only():
+		_wall_jump_lockout_left = maxf(0.0, _wall_jump_lockout_left - delta)
+		if is_on_wall():
 			_wall_coyote_timer = wall_coyote_time
 			_last_wall_normal = get_wall_normal()
 	_was_on_floor = is_on_floor()
@@ -1205,7 +1344,7 @@ func _physics_process(delta: float) -> void:
 		visual_flags |= ANIM_FLOATING
 	hero_motion_sample = Vector3(Vector2(displacement.x, displacement.z).length() / maxf(delta, 0.001), velocity.y, float(visual_flags))
 
-	if not is_on_floor() and is_on_wall_only():
+	if not is_on_floor() and is_on_wall():
 		_wall_coyote_timer = wall_coyote_time
 		_last_wall_normal = get_wall_normal()
 
@@ -1233,6 +1372,10 @@ func _tick_server_combat_timers(delta: float) -> void:
 		_server_enraged_cd_left = maxf(0.0, _server_enraged_cd_left - delta)
 	if _server_smoke_form_cd_left > 0.0:
 		_server_smoke_form_cd_left = maxf(0.0, _server_smoke_form_cd_left - delta)
+	if _server_wraith_smoke_cd_left > 0.0:
+		_server_wraith_smoke_cd_left = maxf(0.0, _server_wraith_smoke_cd_left - delta)
+	if _server_bullet_tempest_cd_left > 0.0:
+		_server_bullet_tempest_cd_left = maxf(0.0, _server_bullet_tempest_cd_left - delta)
 
 	if is_smoke_mode:
 		_smoke_mode_left = maxf(0.0, _smoke_mode_left - delta)
@@ -1240,6 +1383,30 @@ func _tick_server_combat_timers(delta: float) -> void:
 			is_smoke_mode = false
 			venom_overdrive_left = 0.0
 			floor_snap_length = 0.45
+
+	if hero_id == 1 and is_wraith_smoke:
+		_apply_wraith_smoke_overlaps_server(global_position)
+		_wraith_smoke_left = maxf(0.0, _wraith_smoke_left - delta)
+		if _wraith_smoke_left <= 0.0:
+			is_wraith_smoke = false
+			collision_mask = 5
+			_wraith_corrupted_ids.clear()
+
+	if hero_id == 1 and is_overdrive:
+		_overdrive_left = maxf(0.0, _overdrive_left - delta)
+		if _overdrive_left <= 0.0:
+			is_overdrive = false
+
+	if hero_id == 1 and is_bullet_tempest:
+		_bullet_tempest_left = maxf(0.0, _bullet_tempest_left - delta)
+		_tempest_fire_accum += delta
+		var interval: float = maxf(0.04, bullet_tempest_fire_interval)
+		while _tempest_fire_accum >= interval and _bullet_tempest_left > 0.0:
+			_tempest_fire_accum -= interval
+			_fire_bullet_tempest_volley_server()
+		if _bullet_tempest_left <= 0.0:
+			is_bullet_tempest = false
+			_tempest_fire_accum = 0.0
 
 	if is_enraged:
 		kinetic_stacks = kinetic_max_stacks
@@ -1340,6 +1507,13 @@ func _get_effective_speed_mult() -> float:
 	var mult: float = float(hero.get("speed_mult", 1.0))
 	if hero_id == 0 and kinetic_stacks > 0:
 		mult *= 1.0 + float(kinetic_stacks) * kinetic_speed_per_stack
+	elif hero_id == 1:
+		if is_wraith_smoke:
+			mult *= 1.0 + wraith_smoke_speed_bonus
+		if is_overdrive:
+			mult *= 1.0 + overdrive_speed_bonus
+		if is_bullet_tempest:
+			mult *= bullet_tempest_move_mult
 	elif hero_id == 2 and is_smoke_mode:
 		mult *= 1.0 + smoke_speed_bonus
 	return mult
@@ -1377,6 +1551,38 @@ func _tick_local_timers(delta: float) -> void:
 		_venom_overdrive_cd_left = maxf(0.0, _venom_overdrive_cd_left - delta)
 	if venom_overdrive_left > 0.0:
 		venom_overdrive_left = maxf(0.0, venom_overdrive_left - delta)
+
+	if hero_id == 1:
+		if phase_blink_charges < phase_blink_max_charges:
+			_phase_blink_recharge_left -= delta
+			while _phase_blink_recharge_left <= 0.0 and phase_blink_charges < phase_blink_max_charges:
+				phase_blink_charges += 1
+				if phase_blink_charges < phase_blink_max_charges:
+					_phase_blink_recharge_left += phase_blink_recharge
+				else:
+					_phase_blink_recharge_left = 0.0
+		else:
+			_phase_blink_recharge_left = 0.0
+		if _wraith_smoke_cd_left > 0.0:
+			_wraith_smoke_cd_left = maxf(0.0, _wraith_smoke_cd_left - delta)
+		if _bullet_tempest_cd_left > 0.0:
+			_bullet_tempest_cd_left = maxf(0.0, _bullet_tempest_cd_left - delta)
+		if not _is_server_or_solo():
+			if is_wraith_smoke:
+				if multiplayer.has_multiplayer_peer():
+					_server_wraith_overlap_probe_rpc.rpc_id(1, global_position)
+				_wraith_smoke_left = maxf(0.0, _wraith_smoke_left - delta)
+				if _wraith_smoke_left <= 0.0:
+					is_wraith_smoke = false
+					collision_mask = 5
+			if is_overdrive:
+				_overdrive_left = maxf(0.0, _overdrive_left - delta)
+				if _overdrive_left <= 0.0:
+					is_overdrive = false
+			if is_bullet_tempest:
+				_bullet_tempest_left = maxf(0.0, _bullet_tempest_left - delta)
+				if _bullet_tempest_left <= 0.0:
+					is_bullet_tempest = false
 
 	if not _is_server_or_solo() and is_smoke_mode:
 		_smoke_mode_left = maxf(0.0, _smoke_mode_left - delta)
@@ -1428,6 +1634,15 @@ func _handle_combat_inputs() -> void:
 			start_bulldozer_charge()
 		if Input.is_action_just_pressed("ultimate") and _enraged_cd_left <= 0.01:
 			activate_enraged_aegis()
+	elif hero_id == 1:
+		if Input.is_action_just_pressed("ability_1") and phase_blink_charges > 0 and not is_bullet_tempest:
+			cast_phase_blink()
+		if Input.is_action_just_pressed("ability_2") and _wraith_smoke_cd_left <= 0.01 and not is_wraith_smoke and not is_bullet_tempest:
+			activate_wraith_smoke()
+		if Input.is_action_just_pressed("ability_3") and not is_overdrive and momentum_meter >= momentum_meter_max - 0.01:
+			activate_killstreak_overdrive()
+		if Input.is_action_just_pressed("ultimate") and _bullet_tempest_cd_left <= 0.01 and not is_bullet_tempest:
+			activate_bullet_tempest()
 	elif hero_id == 2:
 		if Input.is_action_just_pressed("ultimate") and _smoke_form_cd_left <= 0.01 and not is_smoke_mode:
 			activate_smoke_form()
@@ -1446,7 +1661,7 @@ func _handle_combat_inputs() -> void:
 			if Input.is_action_just_pressed("ability_3") and _updraft_cd_left <= 0.01:
 				cast_updraft_dash()
 
-	if Input.is_action_just_pressed("melee") and melee_cd_left <= 0.01 and not is_bulldozer_charging and not is_phantom_slicing:
+	if Input.is_action_just_pressed("melee") and melee_cd_left <= 0.01 and not is_bulldozer_charging and not is_phantom_slicing and not is_bullet_tempest:
 		_perform_melee()
 
 	var busy_tank_act: bool = is_bulldozer_charging or is_shield_slamming or is_phantom_slicing
@@ -1468,16 +1683,23 @@ func _handle_combat_inputs() -> void:
 				_server_start_parry_rpc()
 			VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.36, 0.95, 1.0), 0.25, 1.5, 0.18)
 
-	if busy_tank_act:
+	if busy_tank_act or is_bullet_tempest:
 		return
 
 	if Input.is_action_just_pressed("reload") and not reloading and ammo < max_ammo:
 		_start_reload()
-	if Input.is_action_pressed("fire") and not is_blocking and not reloading and shot_cd <= 0.0:
-		_fire_weapon()
+	if Input.is_action_pressed("fire"):
+		if hero_id == 1 and is_wraith_smoke:
+			cancel_wraith_smoke()
+			shot_cd = maxf(shot_cd, 0.10)
+			return
+		if not is_blocking and not reloading and shot_cd <= 0.0:
+			_fire_weapon()
 
 func _try_dash(wish_dir: Vector3) -> void:
 	if hero_id == 2 and not is_smoke_mode:
+		return
+	if hero_id == 1 and is_bullet_tempest:
 		return
 	if _dash_cd_left > 0.01:
 		return
@@ -1528,7 +1750,7 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 	var eff_g_accel: float = ground_accel * float(hero.get("ground_accel_mult", 1.0))
 	var eff_g_decel: float = ground_decel * float(hero.get("ground_decel_mult", 1.0))
 
-	if is_on_floor() and input_active and _slide_cd_timer <= 0.0 and Input.is_action_pressed("crouch"):
+	if is_on_floor() and input_active and _slide_cd_timer <= 0.0 and not is_bullet_tempest and Input.is_action_pressed("crouch"):
 		var land_boost: float = clampf(_prev_air_vy * air_slide_landing_bonus, 0.0, 2.2) if not _was_on_floor_prev else 0.0
 		if horiz_speed + land_boost >= slide_min_speed:
 			_enter_slide(horiz_vel, wish_dir, land_boost)
@@ -1613,12 +1835,15 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 		if allow_wall_mantle and input_active and _try_start_mantle():
 			return
 
-		if allow_wall_jump and (is_on_wall_only() or _wall_coyote_timer > 0.0) and _jump_buffer_timer > 0.0:
-			_jump_buffer_timer = 0.0
-			_double_jump_used = false
-			var wn: Vector3 = get_wall_normal() if is_on_wall_only() else _last_wall_normal
-			_perform_wall_jump(wish_dir, wn)
-			return
+		if allow_wall_jump and _jump_buffer_timer > 0.0 and (is_on_wall() or _wall_coyote_timer > 0.0):
+			var wn: Vector3 = get_wall_normal() if is_on_wall() else _last_wall_normal
+			var wn_flat: Vector3 = Vector3(wn.x, 0.0, wn.z)
+			var same_wall: bool = _wall_jump_lockout_left > 0.0 and wn_flat.length_squared() > 0.0001 and wn_flat.normalized().dot(_last_wall_jump_normal) > 0.5
+			if not same_wall and (wall_jump_stamina_cost <= 0.0 or consume_stamina(wall_jump_stamina_cost)):
+				_jump_buffer_timer = 0.0
+				_double_jump_used = false
+				_perform_wall_jump(wish_dir, wn)
+				return
 
 		var can_double_jump: bool = (hero_id != 2) or is_smoke_mode
 		if can_double_jump and not _double_jump_used and _jump_buffer_timer > 0.0:
@@ -1653,6 +1878,8 @@ func _process_sliding_state(delta: float, wish_dir: Vector3, input_active: bool)
 	var horiz_speed: float = horiz_vel.length()
 	var eff_grav: float = _get_hero_gravity()
 	var eff_friction: float = slide_friction * float(hero.get("slide_friction_mult", 1.0))
+	if hero_id == 1 and is_overdrive:
+		eff_friction *= overdrive_slide_friction_mult
 	var eff_steer: float = slide_steer_accel * float(hero.get("slide_steer_mult", 1.0))
 
 	if is_on_floor():
@@ -1718,7 +1945,7 @@ func _perform_wall_jump(wish_dir: Vector3, raw_wall_normal: Vector3) -> void:
 	if steer == Vector3.ZERO:
 		steer = wall_normal
 
-	var launch_horiz: Vector3 = current_horiz * 0.55 + steer * (wall_jump_steer_speed * 0.55)
+	var launch_horiz: Vector3 = current_horiz * wall_jump_keep_momentum + steer * (wall_jump_steer_speed * 0.55)
 	var into_wall: float = minf(0.0, launch_horiz.dot(wall_normal))
 	launch_horiz -= wall_normal * into_wall
 
@@ -1730,9 +1957,17 @@ func _perform_wall_jump(wish_dir: Vector3, raw_wall_normal: Vector3) -> void:
 	if launch_horiz.length() > wall_jump_max_speed:
 		launch_horiz = launch_horiz.normalized() * wall_jump_max_speed
 
+	# Heavier heroes (higher gravity_mult) get slightly less lift, lighter ones slightly more.
+	var weight: float = clampf(float(hero.get("gravity_mult", 1.0)), 0.5, 2.0)
+	var lift: float = wall_jump_up_velocity * lerpf(1.0, 1.0 / sqrt(weight), wall_jump_weight_influence)
+
 	velocity.x = launch_horiz.x
 	velocity.z = launch_horiz.z
-	velocity.y = wall_jump_up_velocity
+	velocity.y = lift
+	_last_wall_jump_normal = wall_normal
+	_wall_jump_lockout_left = wall_jump_same_wall_lockout
+	_fov_pulse = maxf(_fov_pulse, wall_jump_fov_pulse)
+	_shake_amt = maxf(_shake_amt, 0.06)
 
 func _try_start_mantle() -> bool:
 	if not Input.is_action_pressed("jump"):
@@ -1938,7 +2173,7 @@ func _fire_weapon() -> void:
 	for _i: int in range(pellets):
 		var spread_dir: Vector3 = base_dir.rotated(Vector3.UP, randf_range(-half_rad, half_rad)).rotated(right_flat, randf_range(-half_rad, half_rad)).normalized()
 		dirs.append(spread_dir)
-		if hero_id != 2:
+		if hero_id == 0:
 			var end_pt: Vector3 = muzzle + spread_dir * 45.0
 			var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(muzzle, muzzle + spread_dir * 65.0)
 			q.collision_mask = 1 | 4
@@ -1948,7 +2183,21 @@ func _fire_weapon() -> void:
 				end_pt = hit["position"] as Vector3
 			VfxManager.spawn_tracer(get_parent(), muzzle, end_pt, hero_col, 0.04, 0.075)
 
-	if hero_id == 2:
+	if hero_id == 1:
+		# Dual crossbows: alternate muzzles, physical 55 m/s bolts (no hitscan)
+		var side: float = -1.0 if _left_crossbow_next else 1.0
+		_left_crossbow_next = not _left_crossbow_next
+		var dps_muzzle: Vector3 = global_position + Vector3(0.0, 0.72 if state == State.SLIDING else 1.25, 0.0) + right_flat * 0.30 * side
+		var dps_dir: Vector3 = (aim_pt - dps_muzzle).normalized()
+		var dps_spd: float = float(hero.get("proj_speed", 55.0))
+		var dps_peer: int = get_multiplayer_authority()
+		if not multiplayer.has_multiplayer_peer():
+			_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]), hero_col, dps_peer, false)
+		else:
+			if not multiplayer.is_server():
+				_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]), hero_col, dps_peer, false)
+			_server_fire_projectile_rpc.rpc_id(1, dps_muzzle, dps_dir, dps_spd, hero_id, false)
+	elif hero_id == 2:
 		var proj_spd: float = float(hero.get("proj_speed", 48.0)) * ((1.0 + venom_proj_speed_bonus) if venom_active else 1.0)
 		var p_col: Color = Color(0.58, 0.24, 0.94) if venom_active else hero_col
 		var my_peer: int = get_multiplayer_authority()
@@ -1967,11 +2216,11 @@ func _fire_weapon() -> void:
 	if ammo <= 0 and state != State.SLIDING:
 		_start_reload()
 
-func _spawn_combat_projectile(muzzle: Vector3, dir: Vector3, p_speed: float, p_dmg: float, p_col: Color, p_peer: int, venom_active: bool) -> CombatProjectile:
+func _spawn_combat_projectile(muzzle: Vector3, dir: Vector3, p_speed: float, p_dmg: float, p_col: Color, p_peer: int, venom_active: bool, p_corr_chance: float = 0.0) -> CombatProjectile:
 	var proj: CombatProjectile = CombatProjectile.new()
 	var p_dps: float = venom_dot_dps if venom_active else 0.0
 	var p_dur: float = venom_dot_duration if venom_active else 0.0
-	proj.setup(muzzle, dir, p_speed, p_dmg, p_col, self, p_peer, p_dps, p_dur)
+	proj.setup(muzzle, dir, p_speed, p_dmg, p_col, self, p_peer, p_dps, p_dur, p_corr_chance, corruption_debuff_duration)
 	get_parent().add_child(proj)
 	return proj
 
@@ -1989,8 +2238,10 @@ func _server_fire_projectile_rpc(muzzle: Vector3, dir: Vector3, p_speed: float, 
 	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
 		_client_remote_projectile_rpc.rpc(muzzle, dir, p_speed, p_col, sender_id)
 
-@rpc("authority", "call_remote", "unreliable")
+@rpc("any_peer", "call_remote", "unreliable")
 func _client_remote_projectile_rpc(muzzle: Vector3, dir: Vector3, p_speed: float, p_col: Color, shooter_id: int) -> void:
+	if multiplayer.get_remote_sender_id() != 1:
+		return
 	if multiplayer.get_unique_id() == shooter_id or multiplayer.is_server():
 		return
 	_spawn_combat_projectile(muzzle, dir, p_speed, 0.0, p_col, shooter_id, false)
@@ -2069,6 +2320,8 @@ func _client_parry_success_rpc(is_projectile: bool) -> void:
 	parry_cd_left = parry_success_cd
 	stamina_bars = minf(max_stamina_bars, stamina_bars + 1.0)
 	melee_cd_left = 0.0
+	if hero_id == 1:
+		phase_blink_charges = mini(phase_blink_max_charges, phase_blink_charges + 1)
 	_hitstop_left = 0.055
 	_shake_amt = maxf(_shake_amt, 0.36)
 	_fov_pulse = maxf(_fov_pulse, 5.0)
@@ -2101,6 +2354,18 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 	var def_type: String = str(active_hero.get("defense", "parry"))
 	var owner_peer: int = get_multiplayer_authority()
 	var incoming_amt: float = amount
+
+	# Phantom: Wraith Smoke is untargetable; Bullet Tempest evades 65% of hits
+	if hero_id == 1 and amount > 0.0:
+		if is_wraith_smoke:
+			return "evaded"
+		if is_bullet_tempest and randf() < bullet_tempest_evasion:
+			VfxManager.spawn_popup(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "DODGE!", Color(0.74, 0.45, 1.0))
+			if multiplayer.has_multiplayer_peer():
+				_client_callout_rpc.rpc_id(owner_peer, "TEMPEST DODGE!")
+			else:
+				_client_callout_rpc("TEMPEST DODGE!")
+			return "evaded"
 
 	# Perfect Parry (DPS & Healer): server checks authoritative _server_parry_left (or local parry_window_left in solo/unit calls)
 	if def_type == "parry" and (_server_parry_left > 0.0 or parry_window_left > 0.0):
@@ -2517,6 +2782,228 @@ func cast_updraft_dash() -> void:
 	_trigger_callout("UPDRAFT DASH!")
 	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 0.3, 0.0), Color(0.28, 0.94, 0.56), 0.35, 2.2, 0.28)
 
+func _sweep_blink(dir: Vector3) -> Vector3:
+	var travel: Vector3 = dir * phase_blink_distance
+	var col: KinematicCollision3D = KinematicCollision3D.new()
+	if test_move(global_transform, travel, col, 0.04):
+		travel = col.get_travel() - dir * 0.06
+		if travel.dot(dir) < 0.0:
+			travel = Vector3.ZERO
+	return travel
+
+func cast_phase_blink() -> void:
+	if hero_id != 1 or phase_blink_charges <= 0 or is_bullet_tempest:
+		return
+	var in_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var aim: Vector3 = -camera.global_transform.basis.z
+	var blink_dir: Vector3 = aim
+	if in_vec.y > 0.1 or absf(in_vec.x) > 0.5:
+		var cam_fwd: Vector3 = aim
+		cam_fwd.y = 0.0
+		cam_fwd = cam_fwd.normalized() if cam_fwd.length_squared() > 0.001 else Vector3.FORWARD
+		var cam_right: Vector3 = cam_fwd.cross(Vector3.UP).normalized()
+		blink_dir = (cam_right * in_vec.x + cam_fwd * -in_vec.y).normalized()
+	if blink_dir.length_squared() < 0.001:
+		blink_dir = aim
+	var start_pos: Vector3 = global_position
+	var travel: Vector3 = _sweep_blink(blink_dir)
+	if travel.length() < 0.4 and blink_dir.y < -0.05:
+		# Aimed into the floor: slide the blink along the ground instead
+		var flat_dir: Vector3 = Vector3(blink_dir.x, 0.0, blink_dir.z)
+		if flat_dir.length_squared() > 0.001:
+			blink_dir = flat_dir.normalized()
+			travel = _sweep_blink(blink_dir)
+	if travel.length() < 0.4:
+		_trigger_callout("BLINK BLOCKED")
+		return
+	if phase_blink_charges >= phase_blink_max_charges:
+		_phase_blink_recharge_left = phase_blink_recharge
+	phase_blink_charges -= 1
+	VfxManager.spawn_burst(get_parent(), start_pos + Vector3(0.0, 1.0, 0.0), Color(0.62, 0.34, 1.0), 0.30, 2.4, 0.25)
+	global_position = start_pos + travel
+	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.36, 0.88, 1.0), 0.30, 2.4, 0.25)
+	_fov_pulse = maxf(_fov_pulse, 6.0)
+	_shake_amt = maxf(_shake_amt, 0.16)
+	_trigger_callout("PHASE BLINK! (%d / %d)" % [phase_blink_charges, phase_blink_max_charges])
+
+func activate_wraith_smoke() -> void:
+	if hero_id != 1 or is_wraith_smoke or _wraith_smoke_cd_left > 0.01 or is_bullet_tempest:
+		return
+	_wraith_smoke_cd_left = wraith_smoke_cd
+	is_wraith_smoke = true
+	_wraith_smoke_left = wraith_smoke_duration
+	_wraith_corrupted_ids.clear()
+	_fov_pulse = maxf(_fov_pulse, 5.0)
+	_trigger_callout("WRAITH SMOKE! (UNTARGETABLE · +25% SPD)")
+	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.54, 0.24, 0.88), 0.45, 3.0, 0.30)
+	if multiplayer.has_multiplayer_peer():
+		_server_activate_wraith_rpc.rpc_id(1)
+	else:
+		_server_activate_wraith_rpc()
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_activate_wraith_rpc() -> void:
+	if not _is_server_or_solo() or hero_id != 1:
+		return
+	if _server_wraith_smoke_cd_left > 0.05:
+		return
+	_server_wraith_smoke_cd_left = wraith_smoke_cd * 0.9
+	is_wraith_smoke = true
+	_wraith_smoke_left = wraith_smoke_duration
+	_wraith_corrupted_ids.clear()
+
+func cancel_wraith_smoke() -> void:
+	if not is_wraith_smoke:
+		return
+	is_wraith_smoke = false
+	_wraith_smoke_left = 0.0
+	_wraith_corrupted_ids.clear()
+	_trigger_callout("WRAITH BROKEN")
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		_server_cancel_wraith_rpc.rpc_id(1)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _server_cancel_wraith_rpc() -> void:
+	if not _is_server_or_solo() or hero_id != 1:
+		return
+	is_wraith_smoke = false
+	_wraith_smoke_left = 0.0
+	_wraith_corrupted_ids.clear()
+
+func _apply_wraith_smoke_overlaps_server(origin: Vector3) -> void:
+	if not _is_server_or_solo():
+		return
+	var shape: SphereShape3D = SphereShape3D.new()
+	shape.radius = 1.35
+	var q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	q.shape = shape
+	q.transform = Transform3D(Basis.IDENTITY, origin + Vector3(0.0, 1.0, 0.0))
+	q.collision_mask = 4
+	q.collide_with_bodies = true
+	var results: Array[Dictionary] = get_world_3d().direct_space_state.intersect_shape(q, 16)
+	for r: Dictionary in results:
+		var collider: Object = r.get("collider") as Object
+		if collider == null or not collider.has_method("apply_corruption"):
+			continue
+		var cid: int = collider.get_instance_id()
+		if _wraith_corrupted_ids.has(cid):
+			continue
+		_wraith_corrupted_ids[cid] = true
+		collider.call("apply_corruption", corruption_debuff_duration)
+		if collider is Node3D:
+			VfxManager.spawn_popup(get_parent(), (collider as Node3D).global_position + Vector3(0.0, 2.2, 0.0), "CORRUPTED", Color(0.82, 0.42, 1.0))
+
+@rpc("any_peer", "call_remote", "unreliable")
+func _server_wraith_overlap_probe_rpc(origin: Vector3) -> void:
+	if not _is_server_or_solo() or hero_id != 1 or not is_wraith_smoke:
+		return
+	if multiplayer.has_multiplayer_peer() and multiplayer.get_remote_sender_id() != get_multiplayer_authority():
+		return
+	if origin.distance_to(global_position) > 8.0:
+		return
+	_apply_wraith_smoke_overlaps_server(origin)
+
+func activate_killstreak_overdrive() -> void:
+	if hero_id != 1 or is_overdrive or momentum_meter < momentum_meter_max - 0.01:
+		return
+	momentum_meter = 0.0
+	is_overdrive = true
+	_overdrive_left = overdrive_duration
+	_fov_pulse = maxf(_fov_pulse, 7.0)
+	_shake_amt = maxf(_shake_amt, 0.28)
+	_trigger_callout("KILLSTREAK OVERDRIVE! (+30% SPD · SLIDE GRIP -50%)")
+	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(1.0, 0.72, 0.24), 0.45, 3.2, 0.30)
+	if multiplayer.has_multiplayer_peer():
+		_server_activate_overdrive_rpc.rpc_id(1)
+	else:
+		_server_activate_overdrive_rpc()
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_activate_overdrive_rpc() -> void:
+	if not _is_server_or_solo() or hero_id != 1:
+		return
+	if multiplayer.has_multiplayer_peer() and multiplayer.get_remote_sender_id() == 0 and not is_multiplayer_authority():
+		return
+	if not is_overdrive_authorized_server():
+		return
+	momentum_meter = 0.0
+	is_overdrive = true
+	_overdrive_left = overdrive_duration
+
+func is_overdrive_authorized_server() -> bool:
+	# Solo / host-local calls already zeroed the meter in activate_killstreak_overdrive(), so accept when the
+	# local activation flag is set; remote peers are accepted when the server-side meter was full.
+	return is_overdrive or momentum_meter >= momentum_meter_max - 0.01
+
+func activate_bullet_tempest() -> void:
+	if hero_id != 1 or is_bullet_tempest or _bullet_tempest_cd_left > 0.01:
+		return
+	_bullet_tempest_cd_left = bullet_tempest_cd
+	is_bullet_tempest = true
+	_bullet_tempest_left = bullet_tempest_duration
+	_tempest_fire_accum = 0.0
+	if is_wraith_smoke:
+		is_wraith_smoke = false
+		_wraith_smoke_left = 0.0
+	state = State.NORMAL
+	_fov_pulse = maxf(_fov_pulse, 8.0)
+	_shake_amt = maxf(_shake_amt, 0.34)
+	_trigger_callout("BULLET TEMPEST! (65% EVASION)")
+	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.74, 0.45, 1.0), 0.55, 4.0, 0.35)
+	if multiplayer.has_multiplayer_peer():
+		_server_activate_tempest_rpc.rpc_id(1)
+	else:
+		_server_activate_tempest_rpc()
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_activate_tempest_rpc() -> void:
+	if not _is_server_or_solo() or hero_id != 1:
+		return
+	if _server_bullet_tempest_cd_left > 0.05:
+		return
+	_server_bullet_tempest_cd_left = bullet_tempest_cd * 0.9
+	is_bullet_tempest = true
+	_bullet_tempest_left = bullet_tempest_duration
+	_tempest_fire_accum = 0.0
+	is_wraith_smoke = false
+	_wraith_smoke_left = 0.0
+
+func _fire_bullet_tempest_volley_server() -> void:
+	if not _is_server_or_solo():
+		return
+	var origin: Vector3 = global_position + Vector3(0.0, 1.2, 0.0)
+	var shape: SphereShape3D = SphereShape3D.new()
+	shape.radius = bullet_tempest_range
+	var q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	q.shape = shape
+	q.transform = Transform3D(Basis.IDENTITY, origin)
+	q.collision_mask = 4
+	q.collide_with_bodies = true
+	var results: Array[Dictionary] = get_world_3d().direct_space_state.intersect_shape(q, 24)
+	var targets: Array[Node3D] = []
+	for r: Dictionary in results:
+		var c: Node3D = r.get("collider") as Node3D
+		if c != null and c.has_method("take_damage"):
+			targets.append(c)
+	var dir: Vector3
+	if targets.is_empty():
+		var ang: float = float(_tempest_target_cursor) * 0.9
+		dir = Vector3(sin(ang), 0.0, cos(ang))
+	else:
+		var tgt: Node3D = targets[_tempest_target_cursor % targets.size()]
+		dir = ((tgt.global_position + Vector3(0.0, 1.0, 0.0)) - origin).normalized()
+	_tempest_target_cursor += 1
+	var side: float = -1.0 if (_tempest_target_cursor % 2 == 0) else 1.0
+	var flat_right: Vector3 = dir.cross(Vector3.UP)
+	flat_right = flat_right.normalized() if flat_right.length_squared() > 0.001 else Vector3.RIGHT
+	var muzzle: Vector3 = origin + flat_right * 0.30 * side
+	var spd: float = float(hero.get("proj_speed", 55.0))
+	var col: Color = Color(0.74, 0.45, 1.0)
+	var peer: int = get_multiplayer_authority()
+	_spawn_combat_projectile(muzzle, dir, spd, float(hero["dmg"]), col, peer, false, bullet_tempest_corruption_chance)
+	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
+		_client_remote_projectile_rpc.rpc(muzzle, dir, spd, col, 0)
+
 func activate_smoke_form() -> void:
 	if hero_id != 2 or is_smoke_mode or _smoke_form_cd_left > 0.01:
 		return
@@ -2866,6 +3353,19 @@ func _update_hud() -> void:
 			ab3_label.modulate = Color(0.36, 0.96, 0.56) if _updraft_cd_left <= 0.01 else Color(0.75, 0.78, 0.84)
 			ult_label.text = "[V] SMOKE: %s" % ("RDY" if _smoke_form_cd_left <= 0.01 else "%.1fs" % _smoke_form_cd_left)
 			ult_label.modulate = Color(0.74, 0.45, 1.0) if _smoke_form_cd_left <= 0.01 else Color(0.75, 0.78, 0.84)
+	elif hero_id == 1:
+		ab3_label.visible = true
+		var dps_ready: Color = Color(0.36, 0.88, 1.0)
+		var dps_idle: Color = Color(0.75, 0.78, 0.84)
+		ab1_label.text = "[Q] BLINK: %d / %d" % [phase_blink_charges, phase_blink_max_charges]
+		ab1_label.modulate = dps_ready if phase_blink_charges > 0 else dps_idle
+		ab2_label.text = "[F] WRAITH: %s" % ("%.1fs" % _wraith_smoke_left if is_wraith_smoke else ("RDY" if _wraith_smoke_cd_left <= 0.01 else "%.1fs" % _wraith_smoke_cd_left))
+		ab2_label.modulate = dps_ready if (is_wraith_smoke or _wraith_smoke_cd_left <= 0.01) else dps_idle
+		var meter_full: bool = momentum_meter >= momentum_meter_max - 0.01
+		ab3_label.text = "[E] OVERDRIVE: %s" % ("%.1fs" % _overdrive_left if is_overdrive else ("RDY" if meter_full else "%d%%" % roundi(momentum_meter / momentum_meter_max * 100.0)))
+		ab3_label.modulate = Color(1.0, 0.72, 0.24) if (is_overdrive or meter_full) else dps_idle
+		ult_label.text = "[V] TEMPEST: %s" % ("%.1fs" % _bullet_tempest_left if is_bullet_tempest else ("RDY" if _bullet_tempest_cd_left <= 0.01 else "%.1fs" % _bullet_tempest_cd_left))
+		ult_label.modulate = Color(0.74, 0.45, 1.0) if (is_bullet_tempest or _bullet_tempest_cd_left <= 0.01) else dps_idle
 	else:
 		ab3_label.visible = true
 		ab1_label.text = "[Q] KIT PENDING"
@@ -2876,6 +3376,13 @@ func _update_hud() -> void:
 		ab3_label.modulate = Color(0.62, 0.68, 0.76)
 		ult_label.text = "[V] ULT PENDING"
 		ult_label.modulate = Color(0.62, 0.68, 0.76)
+
+	momentum_label.visible = hero_id == 1
+	momentum_bar.visible = hero_id == 1
+	if hero_id == 1:
+		momentum_label.text = "MOMENTUM: %d / %d%s" % [roundi(momentum_meter), roundi(momentum_meter_max), "  [E] READY" if momentum_meter >= momentum_meter_max - 0.01 else ""]
+		momentum_bar.max_value = momentum_meter_max
+		momentum_bar.value = momentum_meter
 
 	var wname: String = str(hero.get("weapon_name", "WEAPON"))
 	if state == State.SLIDING:

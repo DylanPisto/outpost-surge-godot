@@ -70,7 +70,13 @@ func _prune_invalid_players() -> void:
 func _fire_orb() -> void:
 	if _players_on_pad.is_empty():
 		return
-	var target_player: PlayerController = _players_on_pad[0]
+	var target_player: PlayerController = null
+	for cand: PlayerController in _players_on_pad:
+		if cand != null and is_instance_valid(cand) and not cand.is_wraith_smoke:
+			target_player = cand
+			break
+	if target_player == null:
+		return
 	var origin: Vector3 = charge_orb.global_position
 	var target: Vector3 = target_player.global_position + Vector3(0.0, 1.05, 0.0)
 	var dir: Vector3 = (target - origin).normalized()
