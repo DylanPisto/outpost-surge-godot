@@ -35,9 +35,11 @@ var _b_head: int = -1
 var _b_uarm_l: int = -1
 var _b_larm_l: int = -1
 var _b_hand_l: int = -1
+var _b_weap_l: int = -1
 var _b_uarm_r: int = -1
 var _b_larm_r: int = -1
 var _b_hand_r: int = -1
+var _b_weap_r: int = -1
 var _b_thigh_l: int = -1
 var _b_calf_l: int = -1
 var _b_thigh_r: int = -1
@@ -57,6 +59,8 @@ var _hose_bones: Array[int] = []
 var _tracked_bones: Array[int] = []
 var _base_rots: Array[Quaternion] = []
 var _base_pelvis_pos: Vector3 = Vector3.ZERO
+var _base_weap_l_pos: Vector3 = Vector3.ZERO
+var _base_weap_r_pos: Vector3 = Vector3.ZERO
 var _has_base_pose: bool = false
 
 # Full-skeleton Quaternion Inertialization state (2nd-order critically damped: zero snap on EVERY transition)
@@ -95,6 +99,12 @@ var _recoil_l: float = 0.0
 var _recoil_r: float = 0.0
 var _recoil_chest: float = 0.0
 var _recent_fire_t: float = 0.0
+var _lmg_fire_heat: float = 0.0
+var _lmg_chug_phase: float = 0.0
+
+var _air_dash_t: float = 0.0
+var _air_dash_dur: float = 0.30
+var _air_dash_local_dir: Vector3 = Vector3.FORWARD
 
 var _land_comp: float = 0.0
 var _land_comp_v: float = 0.0
@@ -144,9 +154,11 @@ func bind(skeleton: Skeleton3D, anim_player: AnimationPlayer, hero_id: int) -> v
 	_b_uarm_l = _skeleton.find_bone("upperarm_L")
 	_b_larm_l = _skeleton.find_bone("lowerarm_L")
 	_b_hand_l = _skeleton.find_bone("hand_L")
+	_b_weap_l = _skeleton.find_bone("weapon_L")
 	_b_uarm_r = _skeleton.find_bone("upperarm_R")
 	_b_larm_r = _skeleton.find_bone("lowerarm_R")
 	_b_hand_r = _skeleton.find_bone("hand_R")
+	_b_weap_r = _skeleton.find_bone("weapon_R")
 	_b_thigh_l = _skeleton.find_bone("thigh_L")
 	_b_calf_l = _skeleton.find_bone("calf_L")
 	_b_thigh_r = _skeleton.find_bone("thigh_R")
@@ -177,6 +189,10 @@ func bind(skeleton: Skeleton3D, anim_player: AnimationPlayer, hero_id: int) -> v
 	if _b_pelvis >= 0:
 		_base_pelvis_pos = _skeleton.get_bone_pose_position(_b_pelvis)
 		_prev_final_pelvis_pos = _base_pelvis_pos
+	if _b_weap_l >= 0:
+		_base_weap_l_pos = _skeleton.get_bone_pose_position(_b_weap_l)
+	if _b_weap_r >= 0:
+		_base_weap_r_pos = _skeleton.get_bone_pose_position(_b_weap_r)
 
 	if _anim_player != null:
 		_cache_clip("aim_ready", UPPER_ARM_BONES)
@@ -215,6 +231,10 @@ func _reset_state() -> void:
 	_recoil_r = 0.0
 	_recoil_chest = 0.0
 	_recent_fire_t = 0.0
+	_lmg_fire_heat = 0.0
+	_lmg_chug_phase = 0.0
+	_air_dash_t = 0.0
+	_air_dash_local_dir = Vector3.FORWARD
 	_land_comp = 0.0
 	_land_comp_v = 0.0
 	_stride_bob_phase = 0.0
@@ -256,21 +276,37 @@ func notify_transition(half_life_sec: float = 0.065) -> void:
 	_pending_half_life = clampf(half_life_sec, 0.025, 0.14)
 
 func trigger_recoil(use_left_hand: bool) -> void:
-	_recent_fire_t = 0.55
+	_recent_fire_t = 0.62
 	if _hero_id == 0:
 		# Abrams heavy shotgun: big right-arm + chest kick
 		_recoil_r = minf(1.35, _recoil_r + 1.0)
 		_recoil_chest = minf(1.0, _recoil_chest + 0.85)
 	elif _hero_id == 1:
-		# Haze dual crossbows: crisp alternating L / R snap
+		# Phantom dual crossbows: crisp alternating L / R dart-gun bolt snap
 		if use_left_hand:
-			_recoil_l = minf(1.15, _recoil_l + 0.95)
+			_recoil_l = minf(1.35, _recoil_l + 1.10)
 		else:
-			_recoil_r = minf(1.15, _recoil_r + 0.95)
-		_recoil_chest = minf(0.45, _recoil_chest + 0.20)
+			_recoil_r = minf(1.35, _recoil_r + 1.10)
+		_recoil_chest = minf(0.45, _recoil_chest + 0.22)
 	else:
-		_recoil_r = minf(1.0, _recoil_r + 0.65)
-		_recoil_chest = minf(0.35, _recoil_chest + 0.14)
+		# Aegis heavy LMG: weighty barrel kickback, mechanical bolt chug, and sustained muzzle climb
+		_recoil_r = minf(1.50, _recoil_r + 0.92)
+		_recoil_chest = minf(0.85, _recoil_chest + 0.36)
+		_lmg_fire_heat = minf(1.0, _lmg_fire_heat + 0.24)
+		_lmg_chug_phase = wrapf(_lmg_chug_phase + 2.35, 0.0, TAU)
+
+func trigger_air_dash(local_dir: Vector3, dur: float = 0.30) -> void:
+	_air_dash_local_dir = local_dir.normalized() if local_dir.length_squared() > 0.001 else Vector3.FORWARD
+	_air_dash_dur = maxf(0.18, dur)
+	_air_dash_t = _air_dash_dur
+	notify_transition(0.055)
+
+func get_air_dash_pitch() -> float:
+	if _air_dash_t <= 0.001:
+		return 0.0
+	var env: float = sin(clampf(_air_dash_t / _air_dash_dur, 0.0, 1.0) * PI)
+	# Forward air-dash (-Z) dives forward; backward air-dash (+Z) arches back cleanly
+	return clampf(-_air_dash_local_dir.z * 0.32 * env, -0.34, 0.34)
 
 func trigger_melee() -> void:
 	_melee_active = true
@@ -322,6 +358,10 @@ func restore_pre_overlay() -> void:
 		_skeleton.set_bone_pose_rotation(i, _base_rots[i])
 	if _b_pelvis >= 0:
 		_skeleton.set_bone_pose_position(_b_pelvis, _base_pelvis_pos)
+	if _b_weap_l >= 0:
+		_skeleton.set_bone_pose_position(_b_weap_l, _base_weap_l_pos)
+	if _b_weap_r >= 0:
+		_skeleton.set_bone_pose_position(_b_weap_r, _base_weap_r_pos)
 
 func capture_base_poses() -> void:
 	if _skeleton == null or not is_instance_valid(_skeleton):
@@ -330,6 +370,10 @@ func capture_base_poses() -> void:
 		_base_rots[i] = _skeleton.get_bone_pose_rotation(i).normalized()
 	if _b_pelvis >= 0:
 		_base_pelvis_pos = _skeleton.get_bone_pose_position(_b_pelvis)
+	if _b_weap_l >= 0:
+		_base_weap_l_pos = _skeleton.get_bone_pose_position(_b_weap_l)
+	if _b_weap_r >= 0:
+		_base_weap_r_pos = _skeleton.get_bone_pose_position(_b_weap_r)
 	_has_base_pose = true
 
 func apply_overlays(
@@ -353,11 +397,13 @@ func apply_overlays(
 	var dt: float = minf(delta, 0.05)
 	_aim_time += dt
 	_recent_fire_t = maxf(0.0, _recent_fire_t - dt)
+	_air_dash_t = maxf(0.0, _air_dash_t - dt)
 	_wall_kick_roll = lerpf(_wall_kick_roll, 0.0, 1.0 - exp(-10.0 * dt))
-	var rec_decay: float = 12.0 if _hero_id == 0 else (24.0 if _hero_id == 1 else 20.0)
+	var rec_decay: float = 12.0 if _hero_id == 0 else (22.0 if _hero_id == 1 else 13.5)
 	_recoil_l = lerpf(_recoil_l, 0.0, 1.0 - exp(-rec_decay * dt))
 	_recoil_r = lerpf(_recoil_r, 0.0, 1.0 - exp(-rec_decay * dt))
-	_recoil_chest = lerpf(_recoil_chest, 0.0, 1.0 - exp(-14.0 * dt))
+	_recoil_chest = lerpf(_recoil_chest, 0.0, 1.0 - exp(-12.5 * dt))
+	_lmg_fire_heat = lerpf(_lmg_fire_heat, 0.0, 1.0 - exp(-3.8 * dt))
 
 	# Running-land compression spring
 	if _land_comp > 0.001 or absf(_land_comp_v) > 0.001:
@@ -367,13 +413,15 @@ func apply_overlays(
 		_land_comp_v *= exp(-d_land * dt)
 		_land_comp = maxf(0.0, _land_comp + _land_comp_v * dt)
 
-	# Weapon sway inertia from mouse turns & pitch changes
+	# Weapon sway inertia from mouse turns & pitch changes (heavier/deeper lag on Aegis' LMG!)
 	var dpitch: float = (cam_pitch - _prev_cam_pitch) / maxf(dt, 0.004)
 	_prev_cam_pitch = cam_pitch
-	var target_sway_yaw: float = clampf(-mouse_turn * 0.12, -0.14, 0.14)
-	var target_sway_pitch: float = clampf(-dpitch * 0.015, -0.10, 0.10)
-	_weapon_sway_yaw = lerpf(_weapon_sway_yaw, target_sway_yaw, 1.0 - exp(-16.0 * dt))
-	_weapon_sway_pitch = lerpf(_weapon_sway_pitch, target_sway_pitch, 1.0 - exp(-16.0 * dt))
+	var sway_scale: float = 1.65 if _hero_id == 2 else (1.25 if _hero_id == 0 else 0.92)
+	var sway_rate: float = 9.5 if _hero_id == 2 else (13.0 if _hero_id == 0 else 18.0)
+	var target_sway_yaw: float = clampf(-mouse_turn * 0.12 * sway_scale, -0.22, 0.22)
+	var target_sway_pitch: float = clampf(-dpitch * 0.015 * sway_scale, -0.15, 0.15)
+	_weapon_sway_yaw = lerpf(_weapon_sway_yaw, target_sway_yaw, 1.0 - exp(-sway_rate * dt))
+	_weapon_sway_pitch = lerpf(_weapon_sway_pitch, target_sway_pitch, 1.0 - exp(-sway_rate * dt))
 
 	var horiz_spd: float = Vector2(local_vel.x, local_vel.z).length()
 	if horiz_spd > 0.8 and not is_sliding:
@@ -465,6 +513,35 @@ func apply_overlays(
 		_rotate_bone(_b_calf_l, Basis(skel_right, -0.32 * lc))
 		_rotate_bone(_b_calf_r, Basis(skel_right, -0.32 * lc))
 
+	# 4b. Directional Air-Dash Forward / Backward / Side body & leg tuck animation
+	if _air_dash_t > 0.001 and not is_sliding and not is_mantling:
+		var ad_env: float = sin(clampf(_air_dash_t / _air_dash_dur, 0.0, 1.0) * PI)
+		var ad_fwd: float = -_air_dash_local_dir.z # +1 = dashing forward, -1 = dashing backward
+		var ad_right: float = _air_dash_local_dir.x
+		if ad_fwd > 0.25:
+			# Forward air-dash: streamlined dive forward, legs trail swept cleanly behind hips!
+			var fw: float = ad_fwd * ad_env
+			_rotate_bone(_b_spine_01, Basis(skel_right, -0.22 * fw))
+			_rotate_bone(_b_spine_02, Basis(skel_right, -0.14 * fw))
+			_rotate_bone(_b_thigh_l, Basis(skel_right, -0.34 * fw))
+			_rotate_bone(_b_thigh_r, Basis(skel_right, -0.46 * fw))
+			_rotate_bone(_b_calf_l, Basis(skel_right, 0.62 * fw))
+			_rotate_bone(_b_calf_r, Basis(skel_right, 0.78 * fw))
+		elif ad_fwd < -0.25:
+			# Backward air-dash: agile mid-air evade arch, legs kick forward counter-balancing while arms stay on target!
+			var bw: float = (-ad_fwd) * ad_env
+			_rotate_bone(_b_spine_01, Basis(skel_right, 0.24 * bw))
+			_rotate_bone(_b_spine_02, Basis(skel_right, 0.12 * bw))
+			_rotate_bone(_b_thigh_l, Basis(skel_right, 0.48 * bw))
+			_rotate_bone(_b_thigh_r, Basis(skel_right, 0.30 * bw))
+			_rotate_bone(_b_calf_l, Basis(skel_right, -0.38 * bw))
+			_rotate_bone(_b_calf_r, Basis(skel_right, 0.35 * bw))
+		if absf(ad_right) > 0.25:
+			var sw: float = ad_right * ad_env
+			_rotate_bone(_b_spine_01, Basis(skel_fwd, -0.20 * sw))
+			_rotate_bone(_b_thigh_l, Basis(skel_fwd, 0.26 * sw))
+			_rotate_bone(_b_thigh_r, Basis(skel_fwd, 0.26 * sw))
+
 	# 5. Crosshair spine/head aim + Deadlock slide torso counter-rotation
 	var pitch_scale: float = 0.78 if is_sliding else (0.25 if is_mantling else (0.22 if (is_charging or is_slamming) else 1.0))
 	var yaw_counter_weight: float = 0.0
@@ -485,34 +562,55 @@ func apply_overlays(
 	_smoothed_aim_yaw = lerpf(_smoothed_aim_yaw, target_aim_yaw, aim_alpha)
 	_smoothed_aim_pitch = lerpf(_smoothed_aim_pitch, target_aim_pitch, aim_alpha)
 
-	var chest_kick: float = _recoil_chest * (0.14 if _hero_id == 0 else 0.05)
+	var chest_kick: float = _recoil_chest * (0.14 if _hero_id == 0 else (0.11 if _hero_id == 2 else 0.05))
 	_rotate_bone(_b_spine_01, Basis(skel_right, _smoothed_aim_pitch * 0.22 + chest_kick * 0.35) * Basis(skel_up, _smoothed_aim_yaw * 0.26))
 	_rotate_bone(_b_spine_02, Basis(skel_right, _smoothed_aim_pitch * 0.34 + chest_kick * 0.65) * Basis(skel_up, _smoothed_aim_yaw * 0.38))
 	_rotate_bone(_b_neck, Basis(skel_right, _smoothed_aim_pitch * 0.18) * Basis(skel_up, _smoothed_aim_yaw * 0.16))
 	var head_roll: float = clampf(-mouse_turn * 0.075, -0.09, 0.09)
 	_rotate_bone(_b_head, Basis(skel_fwd, head_roll) * Basis(skel_right, _smoothed_aim_pitch * 0.26) * Basis(skel_up, _smoothed_aim_yaw * 0.20))
 
-	# Live weapon-arm pitch tracking + mouse-flick weapon sway + subtle stride rhythm
+	# Live weapon-arm pitch tracking + mouse-flick weapon sway + heavy LMG chassis weight + stride rhythm
 	if not suppress_aim_arms:
-		var bob_amp: float = (0.022 if _hero_id == 0 else (0.016 if _hero_id == 1 else 0.010)) * clampf(horiz_spd / 8.0, 0.0, 1.0)
+		var bob_amp: float = (0.022 if _hero_id == 0 else (0.016 if _hero_id == 1 else 0.024)) * clampf(horiz_spd / 8.0, 0.0, 1.0)
 		var stride_bob: float = sin(_stride_bob_phase) * bob_amp
 		var arm_pitch: float = _smoothed_aim_pitch * 0.34 + _weapon_sway_pitch + stride_bob
 		var arm_yaw: float = _weapon_sway_yaw
-		_rotate_bone(_b_uarm_r, Basis(skel_right, arm_pitch) * Basis(skel_up, arm_yaw))
-		if _hero_id == 1:
-			_rotate_bone(_b_uarm_l, Basis(skel_right, arm_pitch - stride_bob * 1.4) * Basis(skel_up, arm_yaw))
+		if _hero_id == 2:
+			# Aegis heavy LMG: subtle downward barrel heft + controllable sustained fire muzzle climb + left support brace
+			var lmg_heft_dip: float = -0.045 * clampf(absf(_weapon_sway_yaw) * 4.0, 0.0, 1.0)
+			var lmg_climb: float = _lmg_fire_heat * 0.11
+			var lmg_chug: float = sin(_lmg_chug_phase) * 0.055 * clampf(_recoil_r + _lmg_fire_heat * 0.5, 0.0, 1.2)
+			_rotate_bone(_b_uarm_r, Basis(skel_right, arm_pitch + lmg_heft_dip + lmg_climb + lmg_chug * 0.45) * Basis(skel_up, arm_yaw))
+			_rotate_bone(_b_weap_r, Basis(skel_right, lmg_heft_dip * 1.4 + lmg_chug) * Basis(skel_fwd, -_weapon_sway_yaw * 0.45))
+			if _lmg_fire_heat > 0.02:
+				# Left arm pulls inward subtly to brace the heavy LMG while firing
+				_rotate_bone(_b_uarm_l, Basis(skel_up, -0.18 * _lmg_fire_heat) * Basis(skel_right, 0.10 * _lmg_fire_heat))
+				_rotate_bone(_b_larm_l, Basis(skel_up, -0.20 * _lmg_fire_heat))
+		else:
+			_rotate_bone(_b_uarm_r, Basis(skel_right, arm_pitch) * Basis(skel_up, arm_yaw))
+			if _hero_id == 1:
+				_rotate_bone(_b_uarm_l, Basis(skel_right, arm_pitch - stride_bob * 1.4) * Basis(skel_up, arm_yaw))
 
-	# 6. Per-shot weapon recoil impulses on arms/hands
+	# 6. Per-shot weapon recoil impulses on arms, hands, AND physical gun bones (weapon_L / weapon_R)
 	if _recoil_r > 0.005:
-		var rk: float = _recoil_r * (0.34 if _hero_id == 0 else 0.22)
+		var rk: float = _recoil_r * (0.34 if _hero_id == 0 else (0.30 if _hero_id == 2 else 0.26))
 		_rotate_bone(_b_uarm_r, Basis(skel_right, rk * 0.55) * Basis(skel_up, -rk * 0.18))
-		_rotate_bone(_b_larm_r, Basis(skel_right, rk * 0.75))
-		_rotate_bone(_b_hand_r, Basis(skel_right, rk * 0.45))
+		_rotate_bone(_b_larm_r, Basis(skel_right, rk * 0.78))
+		_rotate_bone(_b_hand_r, Basis(skel_right, rk * 0.50))
+		if _b_weap_r >= 0:
+			var kick_pitch: float = rk * (0.65 if _hero_id == 1 else (0.72 if _hero_id == 2 else 0.55))
+			var kick_roll: float = (sin(_lmg_chug_phase) * 0.14 * _recoil_r) if _hero_id == 2 else (-rk * 0.14)
+			_rotate_bone(_b_weap_r, Basis(skel_right, kick_pitch) * Basis(skel_fwd, kick_roll))
+			var slide_back: float = (0.115 if _hero_id == 2 else 0.085) * clampf(_recoil_r, 0.0, 1.4)
+			_offset_bone_world_dir(_b_weap_r, _base_weap_r_pos, -skel_fwd * slide_back)
 	if _recoil_l > 0.005:
-		var lk: float = _recoil_l * 0.22
+		var lk: float = _recoil_l * 0.26
 		_rotate_bone(_b_uarm_l, Basis(skel_right, lk * 0.55) * Basis(skel_up, lk * 0.18))
-		_rotate_bone(_b_larm_l, Basis(skel_right, lk * 0.75))
-		_rotate_bone(_b_hand_l, Basis(skel_right, lk * 0.45))
+		_rotate_bone(_b_larm_l, Basis(skel_right, lk * 0.78))
+		_rotate_bone(_b_hand_l, Basis(skel_right, lk * 0.50))
+		if _b_weap_l >= 0:
+			_rotate_bone(_b_weap_l, Basis(skel_right, lk * 0.65) * Basis(skel_fwd, lk * 0.14))
+			_offset_bone_world_dir(_b_weap_l, _base_weap_l_pos, -skel_fwd * (0.085 * clampf(_recoil_l, 0.0, 1.35)))
 
 	# 7. Secondary cloth / cloak / tabard / coat spring follow-through
 	_update_cloth_springs(dt, local_vel, vertical_vel, mouse_turn, skel_right, skel_fwd, is_sliding, is_tempest)
@@ -643,3 +741,11 @@ func _rotate_bone(bone_idx: int, rot_skel: Basis) -> void:
 	var delta_local: Basis = cur_global.inverse() * rot_skel * cur_global
 	var new_local: Basis = (cur_local * delta_local).orthonormalized()
 	_skeleton.set_bone_pose_rotation(bone_idx, new_local.get_rotation_quaternion().normalized())
+
+func _offset_bone_world_dir(bone_idx: int, base_pos: Vector3, skel_delta: Vector3) -> void:
+	if bone_idx < 0:
+		return
+	var parent_idx: int = _skeleton.get_bone_parent(bone_idx)
+	var parent_basis: Basis = _skeleton.get_bone_global_pose(parent_idx).basis.orthonormalized() if parent_idx >= 0 else Basis.IDENTITY
+	var local_delta: Vector3 = parent_basis.inverse() * skel_delta
+	_skeleton.set_bone_pose_position(bone_idx, base_pos + local_delta)

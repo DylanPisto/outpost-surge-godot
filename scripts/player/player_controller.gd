@@ -1099,6 +1099,7 @@ func _update_visual_rig(delta: float) -> void:
 		target_pitch = 0.06
 	elif hero_id == 2 and (is_smoke_mode or _active_anim == "fly"):
 		target_pitch = clampf(eff_fwd / ref_run, -0.45, 1.35) * (lean_max * 1.45) + 0.08
+	target_pitch += _anim_rig.get_air_dash_pitch()
 
 	var target_roll: float = clampf(-eff_right / ref_run, -1.2, 1.2) * bank_max + clampf(_smoothed_mouse_turn * 0.045, -0.055, 0.055) + _anim_rig.get_wall_kick_roll()
 	if state == State.SLIDING:
@@ -1908,6 +1909,18 @@ func _try_dash(wish_dir: Vector3) -> void:
 	_dash_cd_left = ground_dash_cd * cd_mult
 
 	var spd_mult: float = _get_effective_speed_mult()
+	var airborne_dash: bool = (not is_on_floor()) or (hero_id == 2 and is_smoke_mode)
+	var local_dash_dir: Vector3 = (global_transform.basis.inverse() * dash_dir)
+	local_dash_dir.y = 0.0
+	if local_dash_dir.length_squared() < 0.001:
+		local_dash_dir = Vector3.FORWARD
+	else:
+		local_dash_dir = local_dash_dir.normalized()
+
+	var dash_col: Color = hero.get("color", Color(0.22, 0.88, 1.0)) as Color
+	if hero_id == 2 and is_smoke_mode:
+		dash_col = Color(0.68, 0.24, 1.0)
+
 	if is_healer_air_dash:
 		var air_dash_dur: float = 0.28
 		var air_dash_spd: float = healer_air_dash_burst / air_dash_dur
@@ -1916,7 +1929,10 @@ func _try_dash(wish_dir: Vector3) -> void:
 		velocity.y = maxf(velocity.y, 0.0)
 		_dash_timer = air_dash_dur
 		_trigger_callout("AIR DASH!")
-		VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.28, 0.92, 0.56), 0.22, 1.4, 0.20)
+		_anim_rig.trigger_air_dash(local_dash_dir, air_dash_dur)
+		VfxManager.spawn_air_dash_fx(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), dash_dir, dash_col)
+		if multiplayer.has_multiplayer_peer():
+			_client_remote_air_dash_rpc.rpc(local_dash_dir, dash_dir, dash_col, air_dash_dur)
 	else:
 		var current_h: float = Vector2(velocity.x, velocity.z).length()
 		var target_h: float = maxf(current_h, dash_speed * spd_mult)
@@ -1925,10 +1941,20 @@ func _try_dash(wish_dir: Vector3) -> void:
 		if not is_on_floor() and not is_smoke_mode:
 			velocity.y = maxf(velocity.y, 1.8)
 		_dash_timer = dash_duration
+		if airborne_dash:
+			_anim_rig.trigger_air_dash(local_dash_dir, dash_duration + 0.08)
+			VfxManager.spawn_air_dash_fx(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), dash_dir, dash_col)
+			if multiplayer.has_multiplayer_peer():
+				_client_remote_air_dash_rpc.rpc(local_dash_dir, dash_dir, dash_col, dash_duration + 0.08)
 	_dash_pose_active = true
 	_dash_pose_phase ^= ANIM_DASH_PHASE
 	if state == State.SLIDING:
 		state = State.NORMAL
+
+@rpc("authority", "call_remote", "unreliable")
+func _client_remote_air_dash_rpc(local_dir: Vector3, world_dir: Vector3, col: Color, dur: float) -> void:
+	_anim_rig.trigger_air_dash(local_dir, dur)
+	VfxManager.spawn_air_dash_fx(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), world_dir, col)
 
 func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) -> void:
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
@@ -2351,15 +2377,39 @@ func _start_reload() -> void:
 	reloading = true
 	reload_left = float(hero["reload"])
 
+func get_weapon_muzzle_pos(use_left: bool) -> Vector3:
+	if _skeleton != null and is_instance_valid(_skeleton):
+		var w_name: String = "weapon_L" if use_left else "weapon_R"
+		var h_name: String = "hand_L" if use_left else "hand_R"
+		var w_idx: int = _skeleton.find_bone(w_name)
+		var h_idx: int = _skeleton.find_bone(h_name)
+		if w_idx >= 0:
+			var w_world: Vector3 = (_skeleton.global_transform * _skeleton.get_bone_global_pose(w_idx)).origin
+			var barrel_dir: Vector3 = -global_transform.basis.z
+			if h_idx >= 0:
+				var h_world: Vector3 = (_skeleton.global_transform * _skeleton.get_bone_global_pose(h_idx)).origin
+				var diff: Vector3 = w_world - h_world
+				if diff.length_squared() > 0.0004:
+					barrel_dir = diff.normalized()
+			var tip_len: float = 0.28 if hero_id == 1 else (0.42 if hero_id == 2 else 0.45)
+			return w_world + barrel_dir * tip_len
+	var right_flat: Vector3 = global_transform.basis.x
+	right_flat.y = 0.0
+	right_flat = right_flat.normalized()
+	var side: float = -1.0 if use_left else 1.0
+	return global_position + Vector3(0.0, 0.72 if state == State.SLIDING else 1.22, 0.0) + right_flat * (0.28 * side) - global_transform.basis.z * 0.45
+
 func _fire_weapon() -> void:
 	if not consume_ammo(1):
 		_start_reload()
 		return
+	var ult_or_venom_gas: bool = (hero_id == 2 and (is_smoke_mode or venom_overdrive_left > 0.0))
 	var venom_active: bool = (hero_id == 2 and venom_overdrive_left > 0.0)
-	var rate_mult: float = (1.0 + venom_fire_rate_bonus) if venom_active else 1.0
+	var rate_mult: float = (1.0 + venom_fire_rate_bonus) if venom_active else (1.18 if ult_or_venom_gas else 1.0)
 	shot_cd = float(hero["fire_interval"]) / rate_mult
-	_recoil_pitch = minf(0.10, _recoil_pitch + (0.028 if hero_id == 0 else 0.008))
-	_shake_amt = maxf(_shake_amt, 0.12 if hero_id == 0 else 0.04)
+	var kick_pitch: float = 0.028 if hero_id == 0 else (0.015 if hero_id == 2 else 0.009)
+	_recoil_pitch = minf(0.11, _recoil_pitch + kick_pitch)
+	_shake_amt = maxf(_shake_amt, 0.12 if hero_id == 0 else (0.068 if hero_id == 2 else 0.042))
 
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var cam_from: Vector3 = camera.global_position
@@ -2373,7 +2423,7 @@ func _fire_weapon() -> void:
 	var right_flat: Vector3 = global_transform.basis.x
 	right_flat.y = 0.0
 	right_flat = right_flat.normalized()
-	var muzzle: Vector3 = global_position + Vector3(0.0, 0.72 if state == State.SLIDING else 1.25, 0.0) + right_flat * 0.35
+	var muzzle: Vector3 = get_weapon_muzzle_pos(false)
 	var base_dir: Vector3 = (aim_pt - muzzle).normalized()
 
 	var pellets: int = int(hero["pellets"])
@@ -2394,34 +2444,45 @@ func _fire_weapon() -> void:
 			VfxManager.spawn_tracer(get_parent(), muzzle, end_pt, hero_col, 0.04, 0.075)
 
 	if hero_id == 1:
-		# Dual crossbows: alternate muzzles, physical 55 m/s bolts (no hitscan)
+		# Dual crossbows: alternate exact weapon_L / weapon_R bone muzzles, physical 55 m/s energy darts + dart tracers
 		var use_left: bool = _left_crossbow_next
-		var side: float = -1.0 if use_left else 1.0
 		_left_crossbow_next = not _left_crossbow_next
-		_anim_rig.trigger_recoil(use_left)
-		var dps_muzzle: Vector3 = global_position + Vector3(0.0, 0.72 if state == State.SLIDING else 1.25, 0.0) + right_flat * 0.30 * side
+		var dps_muzzle: Vector3 = get_weapon_muzzle_pos(use_left)
 		var dps_dir: Vector3 = (aim_pt - dps_muzzle).normalized()
+		_anim_rig.trigger_recoil(use_left)
+		VfxManager.spawn_muzzle_flash(get_parent(), dps_muzzle, dps_dir, hero_col, 0.85)
 		var dps_spd: float = float(hero.get("proj_speed", 55.0))
 		var dps_peer: int = get_multiplayer_authority()
 		if not multiplayer.has_multiplayer_peer():
-			_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]) * run_dmg_mult, hero_col, dps_peer, false)
+			_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]) * run_dmg_mult, hero_col, dps_peer, false, 0.0, "dart")
 		else:
 			if not multiplayer.is_server():
-				_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]) * run_dmg_mult, hero_col, dps_peer, false)
-			_server_fire_projectile_rpc.rpc_id(1, dps_muzzle, dps_dir, dps_spd, hero_id, false)
+				_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]) * run_dmg_mult, hero_col, dps_peer, false, 0.0, "dart")
+			_server_fire_projectile_rpc.rpc_id(1, dps_muzzle, dps_dir, dps_spd, hero_id, false, "dart")
 	elif hero_id == 2:
+		# Healer Heavy LMG: fires from exact weapon_R barrel; shoots toxic purple gas bullets during Ult (Smoke Form) or Venom Overdrive!
+		var lmg_muzzle: Vector3 = get_weapon_muzzle_pos(false)
+		var lmg_dir: Vector3 = (aim_pt - lmg_muzzle).normalized()
+		lmg_dir = lmg_dir.rotated(Vector3.UP, randf_range(-half_rad, half_rad)).rotated(right_flat, randf_range(-half_rad, half_rad)).normalized()
 		_anim_rig.trigger_recoil(false)
-		var proj_spd: float = float(hero.get("proj_speed", 48.0)) * ((1.0 + venom_proj_speed_bonus) if venom_active else 1.0)
-		var p_col: Color = Color(0.58, 0.24, 0.94) if venom_active else hero_col
+		var proj_spd: float = float(hero.get("proj_speed", 48.0)) * ((1.0 + venom_proj_speed_bonus) if venom_active else (1.15 if ult_or_venom_gas else 1.0))
+		var p_style: String = "purple_gas" if ult_or_venom_gas else "lmg_needle"
+		var p_col: Color = Color(0.66, 0.22, 1.0) if ult_or_venom_gas else hero_col
+		if ult_or_venom_gas:
+			VfxManager.spawn_purple_gas_puff(get_parent(), lmg_muzzle, lmg_dir * 2.4 + Vector3(0.0, 0.45, 0.0), 0.14, 0.56, 0.24)
+			VfxManager.spawn_muzzle_flash(get_parent(), lmg_muzzle, lmg_dir, p_col, 1.05)
+		else:
+			VfxManager.spawn_muzzle_flash(get_parent(), lmg_muzzle, lmg_dir, p_col, 0.95)
 		var my_peer: int = get_multiplayer_authority()
 		if not multiplayer.has_multiplayer_peer():
-			_spawn_combat_projectile(muzzle, dirs[0], proj_spd, float(hero["dmg"]) * run_dmg_mult, p_col, my_peer, venom_active)
+			_spawn_combat_projectile(lmg_muzzle, lmg_dir, proj_spd, float(hero["dmg"]) * run_dmg_mult, p_col, my_peer, ult_or_venom_gas, 0.0, p_style)
 		else:
 			if not multiplayer.is_server():
-				_spawn_combat_projectile(muzzle, dirs[0], proj_spd, float(hero["dmg"]) * run_dmg_mult, p_col, my_peer, venom_active)
-			_server_fire_projectile_rpc.rpc_id(1, muzzle, dirs[0], proj_spd, hero_id, venom_active)
+				_spawn_combat_projectile(lmg_muzzle, lmg_dir, proj_spd, float(hero["dmg"]) * run_dmg_mult, p_col, my_peer, ult_or_venom_gas, 0.0, p_style)
+			_server_fire_projectile_rpc.rpc_id(1, lmg_muzzle, lmg_dir, proj_spd, hero_id, ult_or_venom_gas, p_style)
 	else:
 		_anim_rig.trigger_recoil(false)
+		VfxManager.spawn_muzzle_flash(get_parent(), muzzle, base_dir, hero_col, 1.25)
 		if multiplayer.has_multiplayer_peer():
 			_server_fire_weapon_rpc.rpc_id(1, muzzle, dirs, hero_id)
 		else:
@@ -2430,16 +2491,16 @@ func _fire_weapon() -> void:
 	if ammo <= 0 and state != State.SLIDING:
 		_start_reload()
 
-func _spawn_combat_projectile(muzzle: Vector3, dir: Vector3, p_speed: float, p_dmg: float, p_col: Color, p_peer: int, venom_active: bool, p_corr_chance: float = 0.0) -> CombatProjectile:
+func _spawn_combat_projectile(muzzle: Vector3, dir: Vector3, p_speed: float, p_dmg: float, p_col: Color, p_peer: int, venom_active: bool, p_corr_chance: float = 0.0, p_style: String = "lmg_needle") -> CombatProjectile:
 	var proj: CombatProjectile = CombatProjectile.new()
 	var p_dps: float = venom_dot_dps if venom_active else 0.0
 	var p_dur: float = venom_dot_duration if venom_active else 0.0
-	proj.setup(muzzle, dir, p_speed, p_dmg, p_col, self, p_peer, p_dps, p_dur, p_corr_chance, corruption_debuff_duration)
+	proj.setup(muzzle, dir, p_speed, p_dmg, p_col, self, p_peer, p_dps, p_dur, p_corr_chance, corruption_debuff_duration, p_style)
 	get_parent().add_child(proj)
 	return proj
 
 @rpc("any_peer", "call_local", "reliable")
-func _server_fire_projectile_rpc(muzzle: Vector3, dir: Vector3, p_speed: float, fired_hero_id: int, venom_active: bool) -> void:
+func _server_fire_projectile_rpc(muzzle: Vector3, dir: Vector3, p_speed: float, fired_hero_id: int, venom_active: bool, p_style: String = "lmg_needle") -> void:
 	if not _is_server_or_solo():
 		return
 	var sender_id: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 1
@@ -2447,20 +2508,23 @@ func _server_fire_projectile_rpc(muzzle: Vector3, dir: Vector3, p_speed: float, 
 		sender_id = get_multiplayer_authority()
 	var fired_hero: Dictionary = HeroRoster.get_hero(fired_hero_id)
 	var p_dmg: float = float(fired_hero["dmg"]) * run_dmg_mult
-	var p_col: Color = Color(0.58, 0.24, 0.94) if venom_active else (fired_hero["color"] as Color)
-	_spawn_combat_projectile(muzzle, dir, p_speed, p_dmg, p_col, sender_id, venom_active)
+	var p_col: Color = Color(0.66, 0.22, 1.0) if (p_style == "purple_gas" or venom_active) else (fired_hero["color"] as Color)
+	_spawn_combat_projectile(muzzle, dir, p_speed, p_dmg, p_col, sender_id, venom_active, 0.0, p_style)
 	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
-		_client_remote_projectile_rpc.rpc(muzzle, dir, p_speed, p_col, sender_id)
+		_client_remote_projectile_rpc.rpc(muzzle, dir, p_speed, p_col, sender_id, p_style)
 
 @rpc("any_peer", "call_remote", "unreliable")
-func _client_remote_projectile_rpc(muzzle: Vector3, dir: Vector3, p_speed: float, p_col: Color, shooter_id: int) -> void:
+func _client_remote_projectile_rpc(muzzle: Vector3, dir: Vector3, p_speed: float, p_col: Color, shooter_id: int, p_style: String = "lmg_needle") -> void:
 	if multiplayer.get_remote_sender_id() != 1:
 		return
 	if multiplayer.get_unique_id() == shooter_id or multiplayer.is_server():
 		return
 	_left_crossbow_next = not _left_crossbow_next
 	_anim_rig.trigger_recoil(_left_crossbow_next if hero_id == 1 else false)
-	_spawn_combat_projectile(muzzle, dir, p_speed, 0.0, p_col, shooter_id, false)
+	VfxManager.spawn_muzzle_flash(get_parent(), muzzle, dir, p_col, 0.9)
+	if p_style == "purple_gas":
+		VfxManager.spawn_purple_gas_puff(get_parent(), muzzle, dir * 2.2 + Vector3(0.0, 0.4, 0.0), 0.14, 0.56, 0.24)
+	_spawn_combat_projectile(muzzle, dir, p_speed, 0.0, p_col, shooter_id, false, 0.0, p_style)
 
 func _server_notify_projectile_hit(attacker_peer: int, is_crit: bool) -> void:
 	if not _is_server_or_solo():
@@ -3220,7 +3284,7 @@ func _fire_bullet_tempest_volley_server() -> void:
 	var spd: float = float(hero.get("proj_speed", 55.0))
 	var col: Color = Color(0.74, 0.45, 1.0)
 	var peer: int = get_multiplayer_authority()
-	_spawn_combat_projectile(muzzle, dir, spd, float(hero["dmg"]), col, peer, false, bullet_tempest_corruption_chance)
+	_spawn_combat_projectile(muzzle, dir, spd, float(hero["dmg"]) * run_dmg_mult, col, peer, false, bullet_tempest_corruption_chance, "dart")
 	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
 		_client_remote_projectile_rpc.rpc(muzzle, dir, spd, col, 0)
 
