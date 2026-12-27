@@ -1,10 +1,11 @@
-[gd_scene load_steps=21 format=3 uid="uid://c6worldgreybox01"]
+[gd_scene load_steps=22 format=3 uid="uid://c6worldgreybox01"]
 
 [ext_resource type="Script" path="res://scripts/world/world.gd" id="1_world"]
 [ext_resource type="Script" path="res://scripts/network/network_manager.gd" id="2_netmgr"]
 [ext_resource type="Script" path="res://scripts/combat/gym_dummy.gd" id="3_dummy"]
 [ext_resource type="Script" path="res://scripts/world/bounce_pad.gd" id="4_bounce"]
 [ext_resource type="Script" path="res://scripts/world/parry_station.gd" id="5_parry"]
+[ext_resource type="PackedScene" path="res://scenes/world/enemy_lineup.tscn" id="6_enemy_lineup"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_gym"]
 sky_top_color = Color(0.14, 0.2, 0.3, 1)
@@ -120,6 +121,9 @@ material = SubResource("StandardMaterial3D_bounds")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 42.5, 4, 0)
 size = Vector3(1, 8, 86)
 material = SubResource("StandardMaterial3D_bounds")
+
+[node name="EnemyLineup" parent="." instance=ExtResource("6_enemy_lineup")]
+position = Vector3(0, 0, -39.4)
 
 [node name="LedgeWaist" type="CSGBox3D" parent="CSGGym"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 0.5, -12)
