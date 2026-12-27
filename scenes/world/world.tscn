@@ -423,6 +423,23 @@ shape = SubResource("BoxShape3D_arena_pad")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.16, 0)
 mesh = SubResource("BoxMesh_arena_pad")
 
+[node name="StartPad2" type="Area3D" parent="ArenaSpawner"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12, 1.2, 7)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ArenaSpawner/StartPad2"]
+shape = SubResource("BoxShape3D_arena_pad")
+
+[node name="PadVisual" type="MeshInstance3D" parent="ArenaSpawner/StartPad2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.16, 0)
+mesh = SubResource("BoxMesh_arena_pad")
+
+[node name="PadLabel" type="Label3D" parent="ArenaSpawner/StartPad2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.2, 0)
+billboard = 1
+modulate = Color(0.4, 1, 0.5, 1)
+text = "MOUNTAIN 2 — THE CANOPY"
+font_size = 32
+
 [node name="Banner" type="Label3D" parent="ArenaSpawner"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12, 3.4, 0)
 billboard = 1

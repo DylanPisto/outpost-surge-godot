@@ -23,6 +23,8 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var is_enraged: bool = false
 @export var is_smoke_mode: bool = false
 @export var is_wraith_smoke: bool = false
+@export var snare_speed_mult: float = 0.45
+var snare_time: float = 0.0
 @export var is_bullet_tempest: bool = false
 @export var is_overdrive: bool = false
 @export var kinetic_stacks: int = 0
@@ -755,6 +757,14 @@ func _reset_gym_state() -> void:
 	_anim_ground_speed = 0.0
 	_trigger_callout("GYM RESET")
 
+## Green Resin Snare (Mountain 2): disables jump/dash and slows movement. Server tells the owning peer.
+@rpc("any_peer", "call_local", "reliable")
+func apply_snare(seconds: float) -> void:
+	var sender: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 0
+	if sender != 0 and sender != 1:
+		return
+	snare_time = maxf(snare_time, seconds)
+
 func apply_bounce_impulse(impulse: Vector3) -> void:
 	if state == State.MANTLING:
 		return
@@ -1248,6 +1258,10 @@ func _physics_process(delta: float) -> void:
 		_jump_buffer_timer = jump_buffer_time
 	else:
 		_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
+	if snare_time > 0.0:
+		# Green Resin snare: no jumping or dashing, heavily slowed
+		snare_time = maxf(0.0, snare_time - delta)
+		_jump_buffer_timer = 0.0
 
 	_was_on_floor_prev = _was_on_floor
 	if is_on_floor():
@@ -1505,6 +1519,8 @@ func consume_ammo(amount: int = 1) -> bool:
 
 func _get_effective_speed_mult() -> float:
 	var mult: float = float(hero.get("speed_mult", 1.0))
+	if snare_time > 0.0:
+		mult *= snare_speed_mult
 	if hero_id == 0 and kinetic_stacks > 0:
 		mult *= 1.0 + float(kinetic_stacks) * kinetic_speed_per_stack
 	elif hero_id == 1:
@@ -1697,6 +1713,8 @@ func _handle_combat_inputs() -> void:
 			_fire_weapon()
 
 func _try_dash(wish_dir: Vector3) -> void:
+	if snare_time > 0.0:
+		return
 	if hero_id == 2 and not is_smoke_mode:
 		return
 	if hero_id == 1 and is_bullet_tempest:

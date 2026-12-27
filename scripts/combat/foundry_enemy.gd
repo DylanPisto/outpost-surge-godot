@@ -3,7 +3,7 @@ extends GymDummy
 ## Mountain 1 "Tallow Foundry" enemy. One script, five kinds, each with a distinct brain and attack set.
 ## All AI, damage and cooldowns run on the server/host; clients only play replicated clips and visuals.
 
-enum Kind { ARCHER, SAPPER, MEDIC, BRUTE, WEAVER }
+enum Kind { ARCHER, SAPPER, MEDIC, BRUTE, WEAVER, STAG, BEAR, BOAR, LYNX, HAWK, FABRICATOR }
 enum AI { SPAWN, CHASE, TELEGRAPH, ATTACK, RECOVER, STAGGERED, DEAD }
 
 const MODELS: Array[String] = [
@@ -12,13 +12,19 @@ const MODELS: Array[String] = [
 	"res://assets/models/enemies/lineup/candle-medic.glb",
 	"res://assets/models/enemies/lineup/candle-brute.glb",
 	"res://assets/models/enemies/lineup/candle-weaver.glb",
+	"res://assets/models/enemies/lineup/great-horned-stag.glb",
+	"res://assets/models/enemies/lineup/forest-bear.glb",
+	"res://assets/models/enemies/lineup/razorback-boar.glb",
+	"res://assets/models/enemies/lineup/shadow-lynx.glb",
+	"res://assets/models/enemies/lineup/forest-hawk.glb",
+	"res://assets/models/enemies/lineup/arbor-fabricator.glb",
 ]
-const KIND_NAMES: Array[String] = ["CANDLE ARCHER", "CANDLE SAPPER", "CANDLE MEDIC", "CANDLE BRUTE", "CANDLE-WEAVER"]
-const BASE_HP: Array[float] = [150.0, 90.0, 170.0, 900.0, 4200.0]
-const MOVE_SPEED: Array[float] = [5.5, 8.6, 5.0, 3.7, 4.6]
-const BODY_HEIGHT: Array[float] = [1.9, 1.6, 1.9, 2.8, 2.6]
-const BODY_RADIUS: Array[float] = [0.42, 0.40, 0.42, 0.80, 1.05]
-const MODEL_TARGET_SIZE: Array[float] = [1.9, 1.6, 1.9, 2.9, 4.2]
+const KIND_NAMES: Array[String] = ["CANDLE ARCHER", "CANDLE SAPPER", "CANDLE MEDIC", "CANDLE BRUTE", "CANDLE-WEAVER", "GREAT HORNED STAG", "FOREST BEAR", "RAZORBACK BOAR", "SHADOW LYNX", "FOREST HAWK", "ARBOR FABRICATOR"]
+const BASE_HP: Array[float] = [150.0, 90.0, 170.0, 900.0, 4200.0, 700.0, 1500.0, 650.0, 220.0, 160.0, 6500.0]
+const MOVE_SPEED: Array[float] = [5.5, 8.6, 5.0, 3.7, 4.6, 6.8, 6.2, 7.0, 8.4, 9.0, 3.8]
+const BODY_HEIGHT: Array[float] = [1.9, 1.6, 1.9, 2.8, 2.6, 2.3, 2.4, 1.3, 1.0, 1.0, 4.0]
+const BODY_RADIUS: Array[float] = [0.42, 0.40, 0.42, 0.80, 1.05, 0.85, 1.0, 0.75, 0.45, 0.5, 2.2]
+const MODEL_TARGET_SIZE: Array[float] = [1.9, 1.6, 1.9, 2.9, 4.2, 3.4, 3.4, 2.6, 2.0, 2.2, 7.0]
 
 ## clip names, timings and cooldowns for every attack (seconds). Impact times come from ANIMATION_MANIFEST.md.
 @export var bullet_fan_spread_deg: float = 13.0
@@ -35,6 +41,20 @@ const ATTACKS: Dictionary = {
 	"web": {"tele": "telegraph_web", "atk": "attack_web", "tele_t": 1.40, "impact": 0.08, "dur": 0.58, "cd": 6.0},
 	"lunge": {"tele": "telegraph_lunge", "atk": "attack_lunge", "tele_t": 0.70, "impact": 0.10, "dur": 0.71, "cd": 5.0},
 	"flame": {"tele": "telegraph_flame", "atk": "attack_flame_sweep", "tele_t": 1.05, "impact": 0.20, "dur": 1.58, "cd": 12.0},
+	# ---- Mountain 2: The Canopy (handled by CanopyEnemy) ----
+	"pounce": {"tele": "telegraph_pounce", "atk": "attack_pounce", "tele_t": 0.55, "impact": 0.12, "dur": 0.7, "cd": 4.5},
+	"charge": {"tele": "telegraph_charge", "atk": "attack_charge", "tele_t": 1.0, "impact": 0.05, "dur": 1.3, "cd": 7.0},
+	"feather": {"tele": "telegraph_feather", "atk": "attack_feather", "tele_t": 1.2, "impact": 0.12, "dur": 0.5, "cd": 5.5},
+	"talon": {"tele": "telegraph_dive", "atk": "attack_dive", "tele_t": 0.9, "impact": 0.45, "dur": 1.3, "cd": 9.0},
+	"call": {"tele": "telegraph_call", "atk": "attack_call", "tele_t": 0.9, "impact": 0.25, "dur": 0.6, "cd": 16.0},
+	"gore": {"tele": "telegraph_gore", "atk": "attack_gore", "tele_t": 1.1, "impact": 0.3, "dur": 0.7, "cd": 8.0},
+	"claw": {"tele": "telegraph_claw", "atk": "attack_claw", "tele_t": 0.55, "impact": 0.15, "dur": 0.45, "cd": 2.6},
+	"maul": {"tele": "telegraph_maul", "atk": "attack_maul", "tele_t": 1.0, "impact": 0.25, "dur": 0.6, "cd": 9.0},
+	"bodyslam": {"tele": "telegraph_slam", "atk": "attack_slam", "tele_t": 0.85, "impact": 0.35, "dur": 0.7, "cd": 10.0},
+	"print": {"tele": "telegraph_print", "atk": "attack_print", "tele_t": 1.0, "impact": 0.6, "dur": 1.0, "cd": 20.0},
+	"laser": {"tele": "telegraph_laser", "atk": "attack_laser_sweep", "tele_t": 1.3, "impact": 0.2, "dur": 1.6, "cd": 11.0},
+	"mortar": {"tele": "telegraph_mortar", "atk": "attack_mortar", "tele_t": 1.0, "impact": 0.2, "dur": 0.5, "cd": 7.0},
+	"stomp": {"tele": "telegraph_stomp", "atk": "attack_stomp", "tele_t": 1.1, "impact": 0.3, "dur": 0.7, "cd": 8.0},
 }
 
 @export_group("Scaling")
@@ -118,11 +138,11 @@ func configure(p_kind: int, p_hp_mult: float, p_dmg_mult: float) -> void:
 	dmg_mult = p_dmg_mult
 	max_health = BASE_HP[kind] * hp_mult
 	health = max_health
-	is_heavy = kind == Kind.BRUTE or kind == Kind.WEAVER
+	is_heavy = kind == Kind.BRUTE or kind == Kind.WEAVER or kind == Kind.BEAR or kind == Kind.FABRICATOR
 	dummy_name = KIND_NAMES[kind]
 	reset_after_seconds = 9999.0
 	ai_controlled = true
-	if kind == Kind.WEAVER:
+	if kind == Kind.WEAVER or kind == Kind.FABRICATOR:
 		boss_milestone_chunk = 220.0
 
 func _build_capsule() -> void:
@@ -149,7 +169,7 @@ func _build_capsule() -> void:
 		_visual.add_child(model)
 		_anim = _find_anim(model)
 		if _anim != null:
-			for clip_name: String in ["idle", "walk", "run", "attack_tether"]:
+			for clip_name: String in ["idle", "walk", "run", "fly", "attack_tether"]:
 				if _anim.has_animation(clip_name):
 					_anim.get_animation(clip_name).loop_mode = Animation.LOOP_LINEAR
 		_fit_model()
@@ -211,7 +231,7 @@ func _fit_model() -> void:
 			merged = merged.merge(bb)
 	if not have or merged.size.y < 0.05:
 		return
-	var span: float = merged.size.y if kind != Kind.WEAVER else maxf(merged.size.x, maxf(merged.size.y, merged.size.z))
+	var span: float = merged.size.y if kind < Kind.WEAVER else maxf(merged.size.x, maxf(merged.size.y, merged.size.z))
 	var s: float = MODEL_TARGET_SIZE[kind] / maxf(span, 0.05)
 	_visual.scale = Vector3.ONE * s
 	_visual.position.y = -(merged.position.y - global_position.y) * s

@@ -12,7 +12,15 @@ const SQUADS: Array[Dictionary] = [
 	{"brute": 1, "medic": 1, "sapper": 2, "archer": 2}, # Foundry Crucible
 	{"weaver": 1, "sapper": 2, "archer": 1},            # Boss: Candle-Weaver
 ]
-const KIND_KEYS: Dictionary = {"archer": 0, "sapper": 1, "medic": 2, "brute": 3, "weaver": 4}
+const SQUADS_M2: Array[Dictionary] = [
+	{"lynx": 2, "boar": 1},
+	{"boar": 1, "hawk": 2},
+	{"stag": 1, "boar": 1, "lynx": 2, "hawk": 1},          # Canopy Ambush
+	{"bear": 1, "stag": 1, "hawk": 2, "lynx": 1},
+	{"fabricator": 1, "lynx": 1, "hawk": 1},                # Boss: Arbor Fabricator
+]
+const KIND_KEYS: Dictionary = {"archer": 0, "sapper": 1, "medic": 2, "brute": 3, "weaver": 4, "stag": 5, "bear": 6, "boar": 7, "lynx": 8, "hawk": 9, "fabricator": 10}
+const MOUNTAIN_TITLES: Array[String] = ["", "THE TALLOW FOUNDRY", "THE CANOPY"]
 
 @export var arena_radius: float = 12.0
 @export var countdown_seconds: float = 4.0
@@ -24,6 +32,7 @@ const KIND_KEYS: Dictionary = {"archer": 0, "sapper": 1, "medic": 2, "brute": 3,
 @export var tier_hp_bonus: float = 0.45
 
 var state: int = RunState.IDLE
+var mountain: int = 1
 var wave: int = 0
 var _timer: float = 0.0
 var _enemy_seq: int = 0
@@ -33,25 +42,38 @@ var _players_on_pad: int = 0
 @onready var enemies: Node3D = $Enemies
 @onready var pad: Area3D = $StartPad
 @onready var banner: Label3D = $Banner
+@onready var pad2: Area3D = get_node_or_null("StartPad2") as Area3D
 
 func _ready() -> void:
 	add_to_group("arena_spawner")
 	pad.collision_mask = 2
-	pad.body_entered.connect(_on_pad_entered)
-	_set_banner("COMBAT ARENA — THE TALLOW FOUNDRY\nStep on the pad to begin")
+	pad.body_entered.connect(_on_pad_entered.bind(1))
+	if pad2 != null:
+		pad2.collision_mask = 2
+		pad2.body_entered.connect(_on_pad_entered.bind(2))
+		var pm: StandardMaterial3D = StandardMaterial3D.new()
+		pm.albedo_color = Color(0.25, 0.85, 0.35)
+		pm.emission_enabled = true
+		pm.emission = Color(0.15, 0.7, 0.25)
+		for c: Node in pad2.get_children():
+			var mi: MeshInstance3D = c as MeshInstance3D
+			if mi != null:
+				mi.material_override = pm
+	_set_banner("COMBAT ARENA\nPad 1: THE TALLOW FOUNDRY  ·  Pad 2: THE CANOPY")
 
 func _is_server_or_solo() -> bool:
 	return not multiplayer.has_multiplayer_peer() or multiplayer.is_server()
 
-func _on_pad_entered(body: Node3D) -> void:
+func _on_pad_entered(body: Node3D, which: int) -> void:
 	if not _is_server_or_solo() or state != RunState.IDLE:
 		return
 	if body is PlayerController:
-		start_run()
+		start_run(which)
 
-func start_run() -> void:
+func start_run(which: int = 1) -> void:
 	if not _is_server_or_solo() or state != RunState.IDLE:
 		return
+	mountain = clampi(which, 1, 2)
 	wave = 0
 	state = RunState.COUNTDOWN
 	_timer = countdown_seconds
@@ -98,11 +120,13 @@ func _player_count() -> int:
 func _begin_wave(w: int) -> void:
 	wave = w
 	state = RunState.ACTIVE
-	var idx: int = (w - 1) % SQUADS.size()
-	var tier: int = (w - 1) / SQUADS.size()
-	var squad: Dictionary = SQUADS[idx]
-	var is_boss: bool = squad.has("weaver")
-	_set_banner("WAVE %d%s" % [w, "  —  BOSS: CANDLE-WEAVER" if is_boss else ""])
+	var table: Array[Dictionary] = SQUADS if mountain == 1 else SQUADS_M2
+	var idx: int = (w - 1) % table.size()
+	var tier: int = (w - 1) / table.size()
+	var squad: Dictionary = table[idx]
+	var is_boss: bool = squad.has("weaver") or squad.has("fabricator")
+	var boss_name: String = "CANDLE-WEAVER" if mountain == 1 else "ARBOR FABRICATOR"
+	_set_banner("%s\nWAVE %d%s" % [MOUNTAIN_TITLES[mountain], w, "  —  BOSS: " + boss_name if is_boss else ""])
 	var hp: float = (1.0 + hp_growth_per_wave * float(w - 1) + tier_hp_bonus * float(tier)) * (1.0 + extra_player_hp * float(_player_count() - 1))
 	var dmg: float = 1.0 + dmg_growth_per_wave * float(w - 1)
 	_spawn_squad(squad, tier, hp, dmg)
@@ -111,7 +135,7 @@ func _spawn_squad(squad: Dictionary, tier: int, hp: float, dmg: float) -> void:
 	_spawning = true
 	var list: Array[int] = []
 	for key: Variant in squad.keys():
-		var count: int = int(squad[key]) + (tier if (key == "sapper" or key == "archer") else 0)
+		var count: int = int(squad[key]) + (tier if (key == "sapper" or key == "archer" or key == "lynx" or key == "hawk") else 0)
 		for i: int in range(count):
 			list.append(int(KIND_KEYS[key]))
 	list.shuffle()
@@ -119,7 +143,7 @@ func _spawn_squad(squad: Dictionary, tier: int, hp: float, dmg: float) -> void:
 	for k: int in list:
 		var ang: float = TAU * (float(ring_i) / float(maxi(1, list.size()))) + randf() * 0.4
 		ring_i += 1
-		var pos: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * (arena_radius * (0.55 if k == FoundryEnemy.Kind.WEAVER else 0.9))
+		var pos: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * (arena_radius * (0.55 if (k == FoundryEnemy.Kind.WEAVER or k == FoundryEnemy.Kind.FABRICATOR) else 0.9))
 		_spawn_enemy(k, pos, hp, dmg)
 		await get_tree().create_timer(spawn_stagger).timeout
 	_spawning = false
@@ -141,7 +165,7 @@ func _spawn_enemy(k: int, pos: Vector3, hp: float, dmg: float) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _spawn_enemy_rpc(k: int, nm: String, pos: Vector3, hp: float, dmg: float) -> void:
-	var e: FoundryEnemy = FoundryEnemy.new()
+	var e: FoundryEnemy = CanopyEnemy.new() if k >= FoundryEnemy.Kind.STAG else FoundryEnemy.new()
 	e.name = nm
 	e.configure(k, hp, dmg)
 	e.position = pos - global_position + Vector3(0.0, 0.05, 0.0)
