@@ -26,6 +26,8 @@ var _time_since_depleted: float = 10.0
 var _flash_timer: float = 0.0
 var _was_crit: bool = false
 var _pos_sync_accum: float = 0.0
+var _carry_override_timer: float = 0.0
+var _carry_vel: Vector3 = Vector3.ZERO
 
 var _torso_mat: StandardMaterial3D
 var _head_mat: StandardMaterial3D
@@ -170,6 +172,12 @@ func _emit_popup(pos: Vector3, text: String, color: Color) -> void:
 	else:
 		_spawn_popup_rpc(pos, text, color)
 
+func set_carry_velocity(target_vel: Vector3, duration: float = 0.12) -> void:
+	if not _is_authority_host():
+		return
+	_carry_vel = target_vel
+	_carry_override_timer = maxf(_carry_override_timer, duration)
+
 func is_point_crit(world_hit_pos: Vector3) -> bool:
 	return (world_hit_pos.y - global_position.y) >= _weakpoint_y
 
@@ -204,6 +212,7 @@ func _physics_process(delta: float) -> void:
 			velocity = Vector3.ZERO
 			corruption_time_left = 0.0
 			stagger_timer = 0.0
+			_carry_override_timer = 0.0
 			reset_aggro()
 			status_dirty = true
 	elif _time_since_hit >= 2.8 and health < max_health:
@@ -223,7 +232,11 @@ func _physics_process(delta: float) -> void:
 	elif velocity.y < 0.0:
 		velocity.y = 0.0
 
-	if patrol_amplitude > 0.1 and patrol_speed > 0.1 and stagger_timer <= 0.0 and health > 0.01:
+	if _carry_override_timer > 0.0:
+		_carry_override_timer = maxf(0.0, _carry_override_timer - delta)
+		velocity.x = _carry_vel.x
+		velocity.z = _carry_vel.z
+	elif patrol_amplitude > 0.1 and patrol_speed > 0.1 and stagger_timer <= 0.0 and health > 0.01:
 		var ang: float = patrol_speed / patrol_amplitude
 		_patrol_phase += ang * delta
 		var axis_dir: Vector3 = patrol_axis.normalized()

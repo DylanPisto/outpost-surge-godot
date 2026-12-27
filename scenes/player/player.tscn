@@ -1,4 +1,4 @@
-[gd_scene load_steps=6 format=3 uid="uid://d3playercoop01"]
+[gd_scene load_steps=8 format=3 uid="uid://d3playercoop01"]
 
 [ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_player"]
 
@@ -12,6 +12,13 @@ size = Vector3(1.5, 1.4, 0.08)
 [sub_resource type="TorusMesh" id="TorusMesh_parry"]
 inner_radius = 0.72
 outer_radius = 0.84
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_bulldozer"]
+size = Vector3(2.4, 2, 2.2)
+
+[sub_resource type="SphereMesh" id="SphereMesh_exhaust"]
+radius = 0.22
+height = 0.44
 
 [sub_resource type="SceneReplicationConfig" id="SceneReplicationConfig_sync"]
 properties/0/path = NodePath(".:position")
@@ -47,6 +54,9 @@ properties/9/replication_mode = 2
 properties/10/path = NodePath(".:is_wraith_smoke")
 properties/10/spawn = true
 properties/10/replication_mode = 2
+properties/11/path = NodePath(".:kinetic_stacks")
+properties/11/spawn = true
+properties/11/replication_mode = 2
 
 [node name="Player" type="CharacterBody3D"]
 floor_max_angle = 0.872665
@@ -58,6 +68,17 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
 shape = SubResource("CapsuleShape3D_body")
 
 [node name="VisualRoot" type="Node3D" parent="."]
+
+[node name="ExhaustFlame" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.25, 0.48)
+visible = false
+mesh = SubResource("SphereMesh_exhaust")
+
+[node name="BulldozerHitbox" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, -1.25)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="BulldozerHitbox"]
+shape = SubResource("BoxShape3D_bulldozer")
 
 [node name="BlockBarrier" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, -0.82)
@@ -261,8 +282,8 @@ anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 18.0
-offset_top = -176.0
-offset_right = 340.0
+offset_top = -232.0
+offset_right = 370.0
 offset_bottom = -18.0
 grow_vertical = 0
 
@@ -293,6 +314,11 @@ layout_mode = 2
 value = 100.0
 show_percentage = false
 
+[node name="KineticLabel" type="Label" parent="PlayerHud/BottomLeft/VBox"]
+visible = false
+layout_mode = 2
+text = "KINETIC AGGRO: 0 / 10 (+0% SPD)"
+
 [node name="MeleeLabel" type="Label" parent="PlayerHud/BottomLeft/VBox"]
 layout_mode = 2
 text = "[X/MMB] MELEE: READY"
@@ -309,13 +335,29 @@ max_value = 500.0
 value = 500.0
 show_percentage = false
 
+[node name="AbilityRow" type="HBoxContainer" parent="PlayerHud/BottomLeft/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Ab1Label" type="Label" parent="PlayerHud/BottomLeft/VBox/AbilityRow"]
+layout_mode = 2
+text = "[Q] AB1"
+
+[node name="Ab2Label" type="Label" parent="PlayerHud/BottomLeft/VBox/AbilityRow"]
+layout_mode = 2
+text = "[F] AB2"
+
+[node name="UltLabel" type="Label" parent="PlayerHud/BottomLeft/VBox/AbilityRow"]
+layout_mode = 2
+text = "[V] ULT"
+
 [node name="BottomRight" type="PanelContainer" parent="PlayerHud"]
 anchors_preset = 3
 anchor_left = 1.0
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -410.0
+offset_left = -450.0
 offset_top = -124.0
 offset_right = -18.0
 offset_bottom = -18.0
@@ -340,5 +382,5 @@ horizontal_alignment = 2
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "WASD Move | SHIFT Dash | SPACE Jump/Wall/Mantle | CTRL/C Slide
-LMB Fire | R Reload | X/MMB Melee | RMB Parry (DPS/Heal) / Block (Tank)"
+LMB Fire | R Reload | X/MMB Melee | RMB Defense | Q / F / V Abilities"
 horizontal_alignment = 2

@@ -12,6 +12,7 @@ enum State { NORMAL, SLIDING, MANTLING }
 @export var is_enraged: bool = false
 @export var is_smoke_mode: bool = false
 @export var is_wraith_smoke: bool = false
+@export var kinetic_stacks: int = 0
 
 @export_group("Core Movement")
 @export var walk_speed: float = 7.2
@@ -84,6 +85,29 @@ enum State { NORMAL, SLIDING, MANTLING }
 @export var bash_min_dmg: float = 40.0
 @export var bash_max_dmg: float = 110.0
 
+@export_group("Tank Passive & Abilities")
+@export var kinetic_threat_gain: float = 25.0
+@export var kinetic_speed_per_stack: float = 0.05
+@export var kinetic_max_stacks: int = 10
+@export var kinetic_hold_time: float = 4.0
+@export var kinetic_decay_interval: float = 1.0
+@export var bulldozer_cd: float = 10.0
+@export var bulldozer_speed_mult: float = 1.8
+@export var bulldozer_duration: float = 1.5
+@export var bulldozer_steer_rate: float = 1.8
+@export var bulldozer_carry_dist: float = 2.0
+@export var shield_slam_cd: float = 12.0
+@export var shield_slam_windup: float = 0.3
+@export var shield_slam_hop_vel: float = 4.6
+@export var shield_slam_range: float = 8.5
+@export var shield_slam_arc_deg: float = 75.0
+@export var shield_slam_dmg: float = 85.0
+@export var shield_slam_stun_sec: float = 2.0
+@export var enraged_cd: float = 25.0
+@export var enraged_duration: float = 8.0
+@export var enraged_overshield_pct: float = 0.40
+@export var enraged_bash_cd_mult: float = 0.5
+
 @export_group("Camera Feel")
 @export var base_fov: float = 80.0
 @export var fast_fov: float = 91.0
@@ -92,12 +116,15 @@ enum State { NORMAL, SLIDING, MANTLING }
 @onready var visual_root: Node3D = $VisualRoot
 @onready var block_barrier: MeshInstance3D = $BlockBarrier
 @onready var parry_aura: MeshInstance3D = $ParryAura
+@onready var exhaust_flame: MeshInstance3D = $ExhaustFlame
+@onready var bulldozer_hitbox: Area3D = $BulldozerHitbox
 @onready var head: Node3D = $Head
 @onready var camera_arm: SpringArm3D = $Head/CameraArm
 @onready var camera: Camera3D = $Head/CameraArm/Camera3D
 @onready var waist_ray: RayCast3D = $WaistRay
 @onready var wall_ray: RayCast3D = $WallRay
 @onready var ledge_ray: RayCast3D = $LedgeRay
+
 @onready var hud: CanvasLayer = $PlayerHud
 @onready var parry_flash: ColorRect = $PlayerHud/ParryFlash
 @onready var hero_badge: Label = $PlayerHud/TopBar/HBox/HeroBadge
@@ -119,9 +146,13 @@ enum State { NORMAL, SLIDING, MANTLING }
 @onready var overshield_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/OvershieldBar
 @onready var hp_label: Label = $PlayerHud/BottomLeft/VBox/HpLabel
 @onready var hp_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/HpBar
+@onready var kinetic_label: Label = $PlayerHud/BottomLeft/VBox/KineticLabel
 @onready var melee_label: Label = $PlayerHud/BottomLeft/VBox/MeleeLabel
 @onready var defense_label: Label = $PlayerHud/BottomLeft/VBox/DefenseLabel
 @onready var shield_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/ShieldBar
+@onready var ab1_label: Label = $PlayerHud/BottomLeft/VBox/AbilityRow/Ab1Label
+@onready var ab2_label: Label = $PlayerHud/BottomLeft/VBox/AbilityRow/Ab2Label
+@onready var ult_label: Label = $PlayerHud/BottomLeft/VBox/AbilityRow/UltLabel
 @onready var weapon_label: Label = $PlayerHud/BottomRight/VBox/WeaponLabel
 @onready var ammo_label: Label = $PlayerHud/BottomRight/VBox/AmmoLabel
 
@@ -138,6 +169,21 @@ var overshield_time_left: float = 0.0
 var overshield_max_display: float = 100.0
 var is_shield_slamming: bool = false
 var is_bullet_tempest: bool = false
+var is_bulldozer_charging: bool = false
+
+var _kinetic_hold_left: float = 0.0
+var _kinetic_decay_left: float = 0.0
+var _bulldozer_left: float = 0.0
+var _bulldozer_dir: Vector3 = Vector3.FORWARD
+var _bulldozer_cd_left: float = 0.0
+var _server_bulldozer_cd_left: float = 0.0
+var _shield_slam_windup_left: float = 0.0
+var _shield_slam_cd_left: float = 0.0
+var _server_shield_slam_cd_left: float = 0.0
+var _enraged_left: float = 0.0
+var _enraged_cd_left: float = 0.0
+var _server_enraged_cd_left: float = 0.0
+var _exhaust_mat: StandardMaterial3D = null
 
 var stamina_bars: float = 3.0
 var _stamina_delay_timer: float = 0.0
@@ -239,6 +285,14 @@ func _setup_fx_materials() -> void:
 	p_mat.emission_energy_multiplier = 2.0
 	parry_aura.material_override = p_mat
 
+	_exhaust_mat = StandardMaterial3D.new()
+	_exhaust_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_exhaust_mat.albedo_color = Color(1.0, 0.48, 0.14, 0.88)
+	_exhaust_mat.emission_enabled = true
+	_exhaust_mat.emission = Color(1.0, 0.48, 0.14)
+	_exhaust_mat.emission_energy_multiplier = 2.2
+	exhaust_flame.material_override = _exhaust_mat
+
 func _setup_deadlock_stamina_styles() -> void:
 	var bars: Array[ProgressBar] = [stamina_bar_1, stamina_bar_2, stamina_bar_3]
 	_bar_styles_full.clear()
@@ -275,8 +329,26 @@ func select_hero(new_id: int) -> void:
 	_hitstop_left = 0.0
 	shield_meter = shield_meter_max
 	block_lockout_left = 0.0
+	_reset_tank_state()
 	_rebuild_hero_model()
 	_trigger_callout("HERO: %s [%s]" % [str(hero["name"]), str(hero["role"])])
+
+func _reset_tank_state() -> void:
+	kinetic_stacks = 0
+	_kinetic_hold_left = 0.0
+	_kinetic_decay_left = 0.0
+	is_enraged = false
+	_enraged_left = 0.0
+	is_bulldozer_charging = false
+	_bulldozer_left = 0.0
+	is_shield_slamming = false
+	_shield_slam_windup_left = 0.0
+	_bulldozer_cd_left = 0.0
+	_server_bulldozer_cd_left = 0.0
+	_shield_slam_cd_left = 0.0
+	_server_shield_slam_cd_left = 0.0
+	_enraged_cd_left = 0.0
+	_server_enraged_cd_left = 0.0
 
 func _rebuild_hero_model() -> void:
 	_loaded_hero_id = hero_id
@@ -345,6 +417,7 @@ func _reset_gym_state() -> void:
 	is_blocking = false
 	shield_meter = shield_meter_max
 	block_lockout_left = 0.0
+	_reset_tank_state()
 	_trigger_callout("GYM RESET")
 
 func apply_bounce_impulse(impulse: Vector3) -> void:
@@ -367,7 +440,7 @@ func grant_overshield(amount: float, duration: float) -> void:
 	overshield_max_display = maxf(overshield_max_display, overshield)
 	if is_multiplayer_authority():
 		_trigger_callout("OVERSHIELD +%d" % roundi(amount))
-	elif multiplayer.has_multiplayer_peer():
+	elif multiplayer.has_multiplayer_peer() and get_multiplayer_authority() in multiplayer.get_peers():
 		_client_callout_rpc.rpc_id(get_multiplayer_authority(), "OVERSHIELD +%d" % roundi(amount))
 
 func _process(delta: float) -> void:
@@ -375,13 +448,25 @@ func _process(delta: float) -> void:
 		_rebuild_hero_model()
 
 	var target_scale_y: float = 0.65 if state == State.SLIDING else 1.0
-	var target_tilt_x: float = 0.45 if state == State.SLIDING else (-0.22 if state == State.MANTLING else 0.0)
+	var target_tilt_x: float = 0.45 if state == State.SLIDING else (-0.22 if state == State.MANTLING else (0.18 if is_bulldozer_charging else 0.0))
 	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, minf(1.0, delta * 14.0))
 	visual_root.rotation.x = lerpf(visual_root.rotation.x, target_tilt_x, minf(1.0, delta * 14.0))
-	block_barrier.visible = is_blocking
+	block_barrier.visible = is_blocking or is_bulldozer_charging
 	parry_aura.visible = parry_window_left > 0.0
 	if parry_aura.visible:
 		parry_aura.rotate_z(delta * 10.0)
+
+	var show_exhaust: bool = (hero_id == 0) and (kinetic_stacks > 0 or is_enraged or is_bulldozer_charging)
+	exhaust_flame.visible = show_exhaust
+	if show_exhaust:
+		var pulse: float = 1.0 + 0.14 * sin(float(Time.get_ticks_msec()) * 0.024)
+		var stack_scale: float = (0.45 + 0.11 * float(kinetic_stacks)) * (1.25 if is_enraged else 1.0)
+		exhaust_flame.scale = Vector3(stack_scale, stack_scale, stack_scale * 1.6) * pulse
+		if _exhaust_mat != null:
+			var flame_col: Color = Color(1.0, 0.85, 0.22, 0.94) if is_enraged else Color(1.0, 0.44, 0.12, 0.88)
+			_exhaust_mat.albedo_color = flame_col
+			_exhaust_mat.emission = flame_col
+			_exhaust_mat.emission_energy_multiplier = 3.2 if is_enraged else (1.4 + 0.2 * float(kinetic_stacks))
 
 	_update_hero_animation(delta)
 	_prev_vis_pos = global_position
@@ -502,20 +587,29 @@ func _physics_process(delta: float) -> void:
 	else:
 		wish_dir = Vector3.ZERO
 
-	if input_active and Input.is_action_just_pressed("sprint") and state != State.MANTLING:
-		_try_sprint_dash(wish_dir)
+	if is_bulldozer_charging:
+		_process_bulldozer_charge(delta, wish_dir)
+		move_and_slide()
+		_post_bulldozer_physics_step()
+	elif is_shield_slamming:
+		_process_shield_slam(delta, wish_dir)
+		move_and_slide()
+		_post_shield_slam_physics_step()
+	else:
+		if input_active and Input.is_action_just_pressed("sprint") and state != State.MANTLING:
+			_try_sprint_dash(wish_dir)
 
-	match state:
-		State.NORMAL:
-			_process_normal_state(delta, wish_dir, input_active)
-		State.SLIDING:
-			_process_sliding_state(delta, wish_dir, input_active)
+		match state:
+			State.NORMAL:
+				_process_normal_state(delta, wish_dir, input_active)
+			State.SLIDING:
+				_process_sliding_state(delta, wish_dir, input_active)
 
-	var was_grounded: bool = is_on_floor() or _coyote_timer > 0.0
-	var pre_pos: Vector3 = global_position
-	var pre_vel: Vector3 = velocity
-	move_and_slide()
-	_try_step_up(pre_pos, pre_vel, was_grounded, delta)
+		var was_grounded: bool = is_on_floor() or _coyote_timer > 0.0
+		var pre_pos: Vector3 = global_position
+		var pre_vel: Vector3 = velocity
+		move_and_slide()
+		_try_step_up(pre_pos, pre_vel, was_grounded, delta)
 
 	if not is_on_floor() and is_on_wall_only():
 		_wall_coyote_timer = wall_coyote_time
@@ -537,6 +631,28 @@ func _tick_server_combat_timers(delta: float) -> void:
 		_server_parry_left = maxf(0.0, _server_parry_left - delta)
 		if _server_parry_left <= 0.0:
 			_server_parry_cd_left = parry_whiff_cd
+	if _server_bulldozer_cd_left > 0.0:
+		_server_bulldozer_cd_left = maxf(0.0, _server_bulldozer_cd_left - delta)
+	if _server_shield_slam_cd_left > 0.0:
+		_server_shield_slam_cd_left = maxf(0.0, _server_shield_slam_cd_left - delta)
+	if _server_enraged_cd_left > 0.0:
+		_server_enraged_cd_left = maxf(0.0, _server_enraged_cd_left - delta)
+
+	if is_enraged:
+		kinetic_stacks = kinetic_max_stacks
+		_kinetic_hold_left = kinetic_hold_time
+		_enraged_left = maxf(0.0, _enraged_left - delta)
+		if _enraged_left <= 0.0:
+			is_enraged = false
+	elif hero_id == 0 and kinetic_stacks > 0:
+		if _kinetic_hold_left > 0.0:
+			_kinetic_hold_left = maxf(0.0, _kinetic_hold_left - delta)
+			_kinetic_decay_left = kinetic_decay_interval
+		else:
+			_kinetic_decay_left -= delta
+			while _kinetic_decay_left <= 0.0 and kinetic_stacks > 0:
+				kinetic_stacks -= 1
+				_kinetic_decay_left += kinetic_decay_interval
 
 	if block_lockout_left > 0.0:
 		block_lockout_left = maxf(0.0, block_lockout_left - delta)
@@ -617,6 +733,12 @@ func consume_ammo(amount: int = 1) -> bool:
 	ammo -= amount
 	return true
 
+func _get_effective_speed_mult() -> float:
+	var mult: float = float(hero.get("speed_mult", 1.0))
+	if hero_id == 0 and kinetic_stacks > 0:
+		mult *= 1.0 + float(kinetic_stacks) * kinetic_speed_per_stack
+	return mult
+
 func _tick_local_timers(delta: float) -> void:
 	if _stamina_delay_timer > 0.0:
 		_stamina_delay_timer = maxf(0.0, _stamina_delay_timer - delta)
@@ -626,6 +748,12 @@ func _tick_local_timers(delta: float) -> void:
 	_dash_timer = maxf(0.0, _dash_timer - delta)
 	_slide_cd_timer = maxf(0.0, _slide_cd_timer - delta)
 	_stamina_fail_flash = maxf(0.0, _stamina_fail_flash - delta)
+	if _bulldozer_cd_left > 0.0:
+		_bulldozer_cd_left = maxf(0.0, _bulldozer_cd_left - delta)
+	if _shield_slam_cd_left > 0.0:
+		_shield_slam_cd_left = maxf(0.0, _shield_slam_cd_left - delta)
+	if _enraged_cd_left > 0.0:
+		_enraged_cd_left = maxf(0.0, _enraged_cd_left - delta)
 
 	if melee_cd_left > 0.0:
 		melee_cd_left = maxf(0.0, melee_cd_left - delta)
@@ -662,12 +790,22 @@ func _is_secondary_just_pressed() -> bool:
 	return Input.is_action_just_pressed("secondary_fire") or Input.is_action_just_pressed("defense")
 
 func _handle_combat_inputs() -> void:
-	if Input.is_action_just_pressed("melee") and melee_cd_left <= 0.01:
+	if hero_id == 0:
+		if Input.is_action_just_pressed("ability_2") and _shield_slam_cd_left <= 0.01 and not is_shield_slamming:
+			start_shield_slam()
+			return
+		if Input.is_action_just_pressed("ability_1") and _bulldozer_cd_left <= 0.01 and not is_bulldozer_charging and not is_shield_slamming:
+			start_bulldozer_charge()
+		if Input.is_action_just_pressed("ultimate") and _enraged_cd_left <= 0.01:
+			activate_enraged_aegis()
+
+	if Input.is_action_just_pressed("melee") and melee_cd_left <= 0.01 and not is_bulldozer_charging:
 		_perform_melee()
 
+	var busy_tank_act: bool = is_bulldozer_charging or is_shield_slamming
 	var def_type: String = str(hero.get("defense", "parry"))
 	if def_type == "block":
-		var wants_block: bool = _is_secondary_pressed() and block_lockout_left <= 0.01 and shield_meter > 0.5 and state != State.SLIDING
+		var wants_block: bool = not busy_tank_act and _is_secondary_pressed() and block_lockout_left <= 0.01 and shield_meter > 0.5 and state != State.SLIDING
 		if is_blocking and not wants_block:
 			block_regen_delay_left = shield_regen_delay
 		is_blocking = wants_block
@@ -683,6 +821,9 @@ func _handle_combat_inputs() -> void:
 				_server_start_parry_rpc()
 			VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.36, 0.95, 1.0), 0.25, 1.5, 0.18)
 
+	if busy_tank_act:
+		return
+
 	if Input.is_action_just_pressed("reload") and not reloading and ammo < max_ammo:
 		_start_reload()
 	if Input.is_action_pressed("fire") and not is_blocking and not reloading and shot_cd <= 0.0:
@@ -696,7 +837,7 @@ func _try_sprint_dash(wish_dir: Vector3) -> void:
 		dash_dir = -global_transform.basis.z
 		dash_dir.y = 0.0
 		dash_dir = dash_dir.normalized()
-	var spd_mult: float = float(hero.get("speed_mult", 1.0))
+	var spd_mult: float = _get_effective_speed_mult()
 	var current_h: float = Vector2(velocity.x, velocity.z).length()
 	var target_h: float = maxf(current_h, dash_speed * spd_mult)
 	velocity.x = dash_dir.x * target_h
@@ -710,7 +851,7 @@ func _try_sprint_dash(wish_dir: Vector3) -> void:
 func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) -> void:
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var horiz_speed: float = horiz_vel.length()
-	var spd_mult: float = float(hero.get("speed_mult", 1.0))
+	var spd_mult: float = _get_effective_speed_mult()
 	var air_mult: float = float(hero.get("air_accel_mult", 1.0))
 
 	if is_on_floor() and input_active and _slide_cd_timer <= 0.0 and Input.is_action_pressed("crouch") and horiz_speed >= slide_min_speed:
@@ -936,10 +1077,9 @@ func _finish_mantle() -> void:
 			velocity.z = fwd.z * mantle_exit_speed
 
 func _perform_melee() -> void:
-	if is_shield_slamming or is_bullet_tempest:
+	if is_shield_slamming or is_bullet_tempest or is_bulldozer_charging:
 		return
 	reloading = false
-	melee_cd_left = melee_cd
 	var fwd: Vector3 = -global_transform.basis.z
 	fwd.y = 0.0
 	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
@@ -952,6 +1092,8 @@ func _perform_melee() -> void:
 	_fov_pulse = maxf(_fov_pulse, 3.5)
 
 	var is_bash: bool = (hero_id == 0) and (is_blocking or Input.is_action_pressed("sprint") or _dash_timer > 0.0 or state == State.SLIDING)
+	var cd_mult: float = enraged_bash_cd_mult if (is_bash and is_enraged) else 1.0
+	melee_cd_left = melee_cd * cd_mult
 	var speed_ratio: float = clampf(cur_h / maxf(1.0, sprint_speed), 0.0, 1.5)
 	var cone_r: float = lerpf(bash_min_radius, bash_max_radius, speed_ratio) if is_bash else melee_range
 	var hero_col: Color = hero.get("color", Color.WHITE) as Color
@@ -969,9 +1111,10 @@ func _server_request_melee_rpc(origin: Vector3, fwd: Vector3, cur_h: float, is_b
 	var sender_id: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 1
 	if sender_id == 0:
 		sender_id = get_multiplayer_authority()
-	if _server_melee_cd_left > 0.05 or is_shield_slamming or is_bullet_tempest:
+	if _server_melee_cd_left > 0.05 or is_shield_slamming or is_bullet_tempest or is_bulldozer_charging:
 		return
-	_server_melee_cd_left = melee_cd * 0.9
+	var cd_mult: float = enraged_bash_cd_mult if (is_bash and is_enraged) else 1.0
+	_server_melee_cd_left = melee_cd * cd_mult * 0.9
 
 	var flat_fwd: Vector3 = Vector3(fwd.x, 0.0, fwd.z).normalized()
 	if flat_fwd.length_squared() < 0.001:
@@ -1156,6 +1299,18 @@ func _client_parry_success_rpc(is_projectile: bool) -> void:
 func _client_callout_rpc(msg: String) -> void:
 	_trigger_callout(msg)
 
+func is_cc_immune() -> bool:
+	return hero_id == 0 and is_enraged
+
+func _apply_tank_kinetic_aggro(attacker: Node, owner_peer: int) -> void:
+	if hero_id != 0:
+		return
+	kinetic_stacks = mini(kinetic_max_stacks, kinetic_stacks + 1)
+	_kinetic_hold_left = kinetic_hold_time
+	_kinetic_decay_left = kinetic_decay_interval
+	if attacker != null and attacker.has_method("add_threat"):
+		attacker.call("add_threat", owner_peer, kinetic_threat_gain)
+
 func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector3.ZERO, is_projectile: bool = false) -> String:
 	if not _is_server_or_solo():
 		return "ignored"
@@ -1163,6 +1318,7 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 	var active_hero: Dictionary = HeroRoster.get_hero(hero_id)
 	var def_type: String = str(active_hero.get("defense", "parry"))
 	var owner_peer: int = get_multiplayer_authority()
+	var incoming_amt: float = amount
 
 	# Perfect Parry (DPS & Healer): server checks authoritative _server_parry_left (or local parry_window_left in solo/unit calls)
 	if def_type == "parry" and (_server_parry_left > 0.0 or parry_window_left > 0.0):
@@ -1189,6 +1345,8 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 			shield_meter = maxf(0.0, shield_meter - amount)
 			amount = maxf(0.0, amount - absorbed)
 			block_regen_delay_left = shield_regen_delay
+			if absorbed > 0.0:
+				_apply_tank_kinetic_aggro(attacker, owner_peer)
 			var blk_msg: String = "BLOCKED! (%d / %d)" % [roundi(shield_meter), roundi(shield_meter_max)]
 			if shield_meter <= 0.01:
 				shield_meter = 0.0
@@ -1202,6 +1360,9 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 			VfxManager.spawn_burst(get_parent(), global_position + fwd * 0.8 + Vector3(0.0, 1.05, 0.0), Color(0.45, 0.88, 1.0), 0.25, 1.5, 0.22)
 			if amount <= 0.01:
 				return "blocked"
+
+	if incoming_amt > 0.0 and hero_id == 0 and amount > 0.0:
+		_apply_tank_kinetic_aggro(attacker, owner_peer)
 
 	# Shared Overshield absorbs incoming damage before base HP
 	if overshield > 0.0 and amount > 0.0:
@@ -1219,6 +1380,256 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 				_client_callout_rpc("GYM AUTO-RESPAWN")
 	_shake_amt = maxf(_shake_amt, 0.25)
 	return "hit"
+
+func start_bulldozer_charge() -> void:
+	if hero_id != 0 or is_bulldozer_charging or is_shield_slamming or _bulldozer_cd_left > 0.01:
+		return
+	is_bulldozer_charging = true
+	_bulldozer_left = bulldozer_duration
+	_bulldozer_cd_left = bulldozer_cd
+	is_blocking = false
+	reloading = false
+	state = State.NORMAL
+	var fwd: Vector3 = -global_transform.basis.z
+	fwd.y = 0.0
+	_bulldozer_dir = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+	_fov_pulse = maxf(_fov_pulse, 5.5)
+	_trigger_callout("BULLDOZER CHARGE!")
+	if multiplayer.has_multiplayer_peer():
+		_server_start_bulldozer_rpc.rpc_id(1)
+	else:
+		_server_start_bulldozer_rpc()
+
+func _process_bulldozer_charge(delta: float, wish_dir: Vector3) -> void:
+	_bulldozer_left -= delta
+	var steer_target: Vector3 = -global_transform.basis.z
+	steer_target.y = 0.0
+	if wish_dir != Vector3.ZERO:
+		steer_target = (steer_target + wish_dir * 0.45)
+		steer_target.y = 0.0
+	if steer_target.length_squared() > 0.001:
+		steer_target = steer_target.normalized()
+		_bulldozer_dir = _bulldozer_dir.slerp(steer_target, clampf(bulldozer_steer_rate * delta, 0.0, 1.0)).normalized()
+
+	var charge_spd: float = walk_speed * _get_effective_speed_mult() * bulldozer_speed_mult
+	velocity.x = _bulldozer_dir.x * charge_spd
+	velocity.z = _bulldozer_dir.z * charge_spd
+	if not is_on_floor():
+		velocity.y -= gravity * delta
+
+	if _is_server_or_solo():
+		_apply_bulldozer_funnel_server(global_position, _bulldozer_dir, charge_spd)
+	elif multiplayer.has_multiplayer_peer():
+		_server_bulldozer_funnel_rpc.rpc_id(1, global_position, _bulldozer_dir, charge_spd)
+
+func _post_bulldozer_physics_step() -> void:
+	var hit_wall: bool = false
+	for i: int in range(get_slide_collision_count()):
+		var col: KinematicCollision3D = get_slide_collision(i)
+		var n: Vector3 = col.get_normal()
+		if absf(n.y) < 0.45 and n.dot(_bulldozer_dir) < -0.35:
+			var collider: Object = col.get_collider()
+			if collider == null or not collider.has_method("set_carry_velocity"):
+				hit_wall = true
+				break
+	if hit_wall or _bulldozer_left <= 0.0:
+		_end_bulldozer_charge(hit_wall)
+
+func _end_bulldozer_charge(hit_wall: bool) -> void:
+	is_bulldozer_charging = false
+	_bulldozer_left = 0.0
+	if _is_server_or_solo():
+		_apply_bulldozer_funnel_server(global_position, _bulldozer_dir, 0.0)
+	elif multiplayer.has_multiplayer_peer():
+		_server_bulldozer_funnel_rpc.rpc_id(1, global_position, _bulldozer_dir, 0.0)
+	VfxManager.spawn_burst(get_parent(), global_position + _bulldozer_dir * bulldozer_carry_dist + Vector3(0.0, 0.9, 0.0), Color(1.0, 0.62, 0.22), 0.35, 2.4, 0.24)
+	_shake_amt = maxf(_shake_amt, 0.32 if hit_wall else 0.16)
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_start_bulldozer_rpc() -> void:
+	if not _is_server_or_solo():
+		return
+	if _server_bulldozer_cd_left <= 0.05:
+		_server_bulldozer_cd_left = bulldozer_cd * 0.9
+
+@rpc("any_peer", "call_local", "unreliable")
+func _server_bulldozer_funnel_rpc(origin: Vector3, fwd: Vector3, charge_spd: float) -> void:
+	if not _is_server_or_solo():
+		return
+	_apply_bulldozer_funnel_server(origin, fwd, charge_spd)
+
+func _apply_bulldozer_funnel_server(origin: Vector3, fwd: Vector3, charge_spd: float) -> void:
+	var flat_fwd: Vector3 = Vector3(fwd.x, 0.0, fwd.z).normalized()
+	if flat_fwd.length_squared() < 0.001:
+		flat_fwd = Vector3.FORWARD
+	var funnel_pt: Vector3 = origin + flat_fwd * bulldozer_carry_dist
+
+	var hit_bodies: Dictionary = {}
+	for body: Node3D in bulldozer_hitbox.get_overlapping_bodies():
+		if body != null and body.has_method("set_carry_velocity"):
+			hit_bodies[body.get_instance_id()] = body
+
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var shape_q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	var sphere: SphereShape3D = SphereShape3D.new()
+	sphere.radius = 2.0
+	shape_q.shape = sphere
+	shape_q.transform = Transform3D(Basis.IDENTITY, origin + flat_fwd * 1.35 + Vector3(0.0, 1.0, 0.0))
+	shape_q.exclude = [get_rid()]
+	for res: Dictionary in space.intersect_shape(shape_q, 16):
+		var col: Object = res.get("collider")
+		if col != null and (col is Node3D) and col.has_method("set_carry_velocity"):
+			hit_bodies[col.get_instance_id()] = col
+
+	for key: Variant in hit_bodies.keys():
+		var enemy: Node3D = hit_bodies[key] as Node3D
+		if enemy == null or not is_instance_valid(enemy):
+			continue
+		var to_funnel: Vector3 = Vector3(funnel_pt.x - enemy.global_position.x, 0.0, funnel_pt.z - enemy.global_position.z)
+		var carry_vel: Vector3 = flat_fwd * charge_spd + to_funnel * 8.5
+		enemy.call("set_carry_velocity", carry_vel, 0.14)
+
+func start_shield_slam() -> void:
+	if hero_id != 0 or is_shield_slamming or _shield_slam_cd_left > 0.01:
+		return
+	if is_bulldozer_charging:
+		is_bulldozer_charging = false
+		_bulldozer_left = 0.0
+	is_shield_slamming = true
+	_shield_slam_windup_left = shield_slam_windup
+	_shield_slam_cd_left = shield_slam_cd
+	is_blocking = false
+	reloading = false
+	state = State.NORMAL
+	var fwd: Vector3 = -global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+	velocity.y = shield_slam_hop_vel
+	velocity.x = fwd.x * 4.2
+	velocity.z = fwd.z * 4.2
+	_fov_pulse = maxf(_fov_pulse, 4.5)
+	_trigger_callout("SHIELD SLAM!")
+	if multiplayer.has_multiplayer_peer():
+		_server_start_shield_slam_rpc.rpc_id(1)
+	else:
+		_server_start_shield_slam_rpc()
+
+func _process_shield_slam(delta: float, wish_dir: Vector3) -> void:
+	_shield_slam_windup_left -= delta
+	velocity.y -= gravity * delta
+	if _shield_slam_windup_left <= 0.0:
+		velocity.y = minf(velocity.y, -18.0)
+	if wish_dir != Vector3.ZERO:
+		velocity.x = lerpf(velocity.x, wish_dir.x * walk_speed * 0.65, clampf(delta * 6.0, 0.0, 1.0))
+		velocity.z = lerpf(velocity.z, wish_dir.z * walk_speed * 0.65, clampf(delta * 6.0, 0.0, 1.0))
+
+func _post_shield_slam_physics_step() -> void:
+	if _shield_slam_windup_left <= 0.0 and is_on_floor():
+		_execute_shield_slam_impact()
+
+func _execute_shield_slam_impact() -> void:
+	is_shield_slamming = false
+	var fwd: Vector3 = -global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+	_shake_amt = maxf(_shake_amt, 0.55)
+	_fov_pulse = maxf(_fov_pulse, 6.0)
+	VfxManager.spawn_cone_arc(get_parent(), global_position + Vector3(0.0, 0.25, 0.0), fwd, shield_slam_range, shield_slam_arc_deg, Color(1.0, 0.55, 0.16), 0.35)
+	if multiplayer.has_multiplayer_peer():
+		_server_shield_slam_impact_rpc.rpc_id(1, global_position, fwd)
+	else:
+		_server_shield_slam_impact_rpc(global_position, fwd)
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_start_shield_slam_rpc() -> void:
+	if not _is_server_or_solo():
+		return
+	if _server_shield_slam_cd_left <= 0.05:
+		_server_shield_slam_cd_left = shield_slam_cd * 0.9
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_shield_slam_impact_rpc(origin: Vector3, fwd: Vector3) -> void:
+	if not _is_server_or_solo():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 1
+	if sender_id == 0:
+		sender_id = get_multiplayer_authority()
+	var flat_fwd: Vector3 = Vector3(fwd.x, 0.0, fwd.z).normalized()
+	if flat_fwd.length_squared() < 0.001:
+		flat_fwd = Vector3.FORWARD
+	var min_dot: float = cos(deg_to_rad(shield_slam_arc_deg * 0.5))
+
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var shape_q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	var sphere: SphereShape3D = SphereShape3D.new()
+	sphere.radius = shield_slam_range + 0.5
+	shape_q.shape = sphere
+	shape_q.transform = Transform3D(Basis.IDENTITY, origin + Vector3(0.0, 1.0, 0.0))
+	shape_q.exclude = [get_rid()]
+
+	var hit_ids: Dictionary = {}
+	var hits: int = 0
+	for res: Dictionary in space.intersect_shape(shape_q, 32):
+		var col: Object = res.get("collider")
+		if col == null or not (col is Node3D) or not col.has_method("take_damage"):
+			continue
+		var iid: int = col.get_instance_id()
+		if hit_ids.has(iid):
+			continue
+		var dpos: Vector3 = (col as Node3D).global_position
+		var to_d: Vector3 = Vector3(dpos.x - origin.x, 0.0, dpos.z - origin.z)
+		var dist: float = to_d.length()
+		if dist > shield_slam_range + 0.6 or absf(dpos.y - origin.y) > 3.2:
+			continue
+		var dot: float = to_d.normalized().dot(flat_fwd) if dist > 0.05 else 1.0
+		if dist > 1.2 and dot < min_dot:
+			continue
+		hit_ids[iid] = true
+		var kb_dir: Vector3 = to_d.normalized() if dist > 0.05 else flat_fwd
+		col.call("take_damage", shield_slam_dmg, kb_dir * 8.0 + Vector3(0.0, 5.5, 0.0), false, shield_slam_stun_sec, dpos + Vector3(0.0, 1.1, 0.0), sender_id)
+		hits += 1
+
+	var msg: String = "SHIELD SLAM STUNNED %d (%.1fs)!" % [hits, shield_slam_stun_sec] if hits > 0 else "SHIELD SLAM!"
+	if multiplayer.has_multiplayer_peer():
+		_client_callout_rpc.rpc_id(sender_id, msg)
+	else:
+		_client_callout_rpc(msg)
+	if hits > 0:
+		if multiplayer.has_multiplayer_peer():
+			_client_hit_confirm_rpc.rpc_id(sender_id, false)
+		else:
+			_client_hit_confirm_rpc(false)
+
+func activate_enraged_aegis() -> void:
+	if hero_id != 0 or _enraged_cd_left > 0.01:
+		return
+	_enraged_cd_left = enraged_cd
+	is_enraged = true
+	kinetic_stacks = kinetic_max_stacks
+	_fov_pulse = maxf(_fov_pulse, 7.0)
+	_shake_amt = maxf(_shake_amt, 0.38)
+	_trigger_callout("ENRAGED AEGIS! (+40% TEAM OVERSHIELD)")
+	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.1, 0.0), Color(1.0, 0.85, 0.20), 0.5, 4.5, 0.36)
+	if multiplayer.has_multiplayer_peer():
+		_server_activate_enraged_aegis_rpc.rpc_id(1)
+	else:
+		_server_activate_enraged_aegis_rpc()
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_activate_enraged_aegis_rpc() -> void:
+	if not _is_server_or_solo() or hero_id != 0:
+		return
+	if _server_enraged_cd_left > 0.05:
+		return
+	_server_enraged_cd_left = enraged_cd * 0.9
+	is_enraged = true
+	_enraged_left = enraged_duration
+	kinetic_stacks = kinetic_max_stacks
+	_kinetic_hold_left = kinetic_hold_time
+	var os_amt: float = max_hp * enraged_overshield_pct
+	for p: Node in get_tree().get_nodes_in_group("player"):
+		if p != null and is_instance_valid(p) and p.has_method("grant_overshield"):
+			p.call("grant_overshield", os_amt, enraged_duration)
 
 func _trigger_callout(msg: String) -> void:
 	_last_callout = msg
@@ -1260,7 +1671,11 @@ func _update_hud() -> void:
 	hero_badge.modulate = hero.get("color", Color.WHITE) as Color
 
 	var state_text: String = "NORMAL"
-	if state == State.SLIDING:
+	if is_bulldozer_charging:
+		state_text = "BULLDOZER"
+	elif is_shield_slamming:
+		state_text = "SHIELD SLAM"
+	elif state == State.SLIDING:
 		state_text = "SLIDING"
 	elif state == State.MANTLING:
 		state_text = "MANTLING"
@@ -1310,11 +1725,18 @@ func _update_hud() -> void:
 	hp_bar.value = hp
 	hp_label.text = "HP %d / %d" % [int(ceilf(hp)), int(max_hp)]
 
+	kinetic_label.visible = (hero_id == 0)
+	if kinetic_label.visible:
+		var pct: int = roundi(float(kinetic_stacks) * kinetic_speed_per_stack * 100.0)
+		kinetic_label.text = "KINETIC AGGRO: %d/%d (+%d%% SPD)%s" % [kinetic_stacks, kinetic_max_stacks, pct, " [ENRAGED]" if is_enraged else ""]
+		kinetic_label.modulate = Color(1.0, 0.85, 0.22) if is_enraged else Color(1.0, 0.58, 0.20)
+
+	var bash_primed: bool = (hero_id == 0) and (is_blocking or Input.is_action_pressed("sprint") or _dash_timer > 0.0 or state == State.SLIDING)
 	if melee_cd_left <= 0.01:
-		melee_label.text = "[X/MMB] MELEE: READY"
-		melee_label.modulate = Color(0.45, 0.96, 0.56)
+		melee_label.text = "[X/MMB] SHIELD BASH: READY" if bash_primed else "[X/MMB] MELEE: READY"
+		melee_label.modulate = Color(1.0, 0.72, 0.24) if bash_primed else Color(0.45, 0.96, 0.56)
 	else:
-		melee_label.text = "[X/MMB] MELEE: %.1fs" % melee_cd_left
+		melee_label.text = "[X/MMB] %s: %.1fs" % ["BASH" if hero_id == 0 else "MELEE", melee_cd_left]
 		melee_label.modulate = Color(0.75, 0.78, 0.84)
 
 	var def_type: String = str(hero.get("defense", "parry"))
@@ -1342,6 +1764,21 @@ func _update_hud() -> void:
 		else:
 			defense_label.text = "[RMB] PERFECT PARRY READY"
 			defense_label.modulate = Color(0.45, 0.96, 0.56)
+
+	if hero_id == 0:
+		ab1_label.text = "[Q] BULLDOZER: %s" % ("ACTIVE" if is_bulldozer_charging else ("READY" if _bulldozer_cd_left <= 0.01 else "%.1fs" % _bulldozer_cd_left))
+		ab1_label.modulate = Color(1.0, 0.72, 0.24) if _bulldozer_cd_left <= 0.01 else Color(0.75, 0.78, 0.84)
+		ab2_label.text = "[F] SLAM: %s" % ("WINDUP" if is_shield_slamming else ("READY" if _shield_slam_cd_left <= 0.01 else "%.1fs" % _shield_slam_cd_left))
+		ab2_label.modulate = Color(1.0, 0.72, 0.24) if _shield_slam_cd_left <= 0.01 else Color(0.75, 0.78, 0.84)
+		ult_label.text = "[V] AEGIS: %s" % ("ENRAGED" if is_enraged else ("READY" if _enraged_cd_left <= 0.01 else "%.1fs" % _enraged_cd_left))
+		ult_label.modulate = Color(1.0, 0.88, 0.25) if (is_enraged or _enraged_cd_left <= 0.01) else Color(0.75, 0.78, 0.84)
+	else:
+		ab1_label.text = "[Q] KIT PENDING"
+		ab1_label.modulate = Color(0.62, 0.68, 0.76)
+		ab2_label.text = "[F] KIT PENDING"
+		ab2_label.modulate = Color(0.62, 0.68, 0.76)
+		ult_label.text = "[V] ULT PENDING"
+		ult_label.modulate = Color(0.62, 0.68, 0.76)
 
 	var wname: String = str(hero.get("weapon_name", "WEAPON"))
 	if state == State.SLIDING:
