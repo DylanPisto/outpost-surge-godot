@@ -48,6 +48,28 @@ func _ready() -> void:
 	sun.light_energy = 1.4
 	add_child(sun)
 
+func _unhandled_input(event: InputEvent) -> void:
+	var k: InputEventKey = event as InputEventKey
+	if k == null or not k.pressed or k.echo or k.keycode != KEY_BACKSPACE:
+		return
+	# Only react if the local player is inside this room
+	for n: Node in get_tree().get_nodes_in_group("player"):
+		var p: PlayerController = n as PlayerController
+		if p != null and p.is_multiplayer_authority() and absf(p.global_position.x - global_position.x) < room_size * 0.5 and absf(p.global_position.z - global_position.z) < room_size * 0.5:
+			_request_stop()
+			return
+
+func _request_stop() -> void:
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		_stop_rpc.rpc_id(1)
+	else:
+		clear_room()
+
+@rpc("any_peer", "call_remote", "reliable")
+func _stop_rpc() -> void:
+	if _is_server_or_solo():
+		clear_room()
+
 func _is_server_or_solo() -> bool:
 	return not multiplayer.has_multiplayer_peer() or multiplayer.is_server()
 
@@ -87,6 +109,7 @@ func _build_shell(col: Color) -> void:
 	_box(Vector3(0.0, 0.6, 8.0), Vector3(5.0, 1.2, 1.0), _grey)
 	var info: Dictionary = BIOMES[clampi(biome_index, 0, BIOMES.size() - 1)]
 	_label(Vector3(0.0, 7.0, h - 1.0), "TEST ROOM — " + String(info["name"]), col, 64)
+	_label(Vector3(0.0, 5.5, h - 1.0), "[BACKSPACE] stop test / clear room", Color(1.0, 0.8, 0.8), 36)
 
 func _build_pads(info: Dictionary, col: Color) -> void:
 	var kinds: Array = info["kinds"] as Array

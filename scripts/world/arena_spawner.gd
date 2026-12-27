@@ -61,6 +61,20 @@ func _ready() -> void:
 				mi.material_override = pm
 	_set_banner("COMBAT ARENA\nPad 1: THE TALLOW FOUNDRY  ·  Pad 2: THE CANOPY")
 
+func _unhandled_input(event: InputEvent) -> void:
+	var k: InputEventKey = event as InputEventKey
+	if k == null or not k.pressed or k.echo or k.keycode != KEY_BACKSPACE or state == RunState.IDLE:
+		return
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
+		_stop_rpc.rpc_id(1)
+	else:
+		stop_run()
+
+@rpc("any_peer", "call_remote", "reliable")
+func _stop_rpc() -> void:
+	if _is_server_or_solo():
+		stop_run()
+
 func _is_server_or_solo() -> bool:
 	return not multiplayer.has_multiplayer_peer() or multiplayer.is_server()
 
@@ -77,7 +91,7 @@ func start_run(which: int = 1) -> void:
 	wave = 0
 	state = RunState.COUNTDOWN
 	_timer = countdown_seconds
-	_set_banner("GET READY…")
+	_set_banner("GET READY…\n[BACKSPACE] stop run")
 
 func stop_run() -> void:
 	if not _is_server_or_solo():
@@ -85,7 +99,10 @@ func stop_run() -> void:
 	state = RunState.IDLE
 	for e: FoundryEnemy in alive_enemies():
 		e.take_damage(1.0e9, Vector3.ZERO, false, 0.0, Vector3.ZERO, 0)
-	_set_banner("RUN ENDED — reached wave %d\nStep on the pad to try again" % wave)
+	for c: Node in enemies.get_children():
+		if c is ResinSnare or c is WaxSlick or c is EnemyOrb:
+			c.queue_free()
+	_set_banner("RUN STOPPED — reached wave %d\nStep on a pad to try again" % wave)
 
 func alive_enemies() -> Array[FoundryEnemy]:
 	var out: Array[FoundryEnemy] = []
@@ -126,7 +143,7 @@ func _begin_wave(w: int) -> void:
 	var squad: Dictionary = table[idx]
 	var is_boss: bool = squad.has("weaver") or squad.has("fabricator")
 	var boss_name: String = "CANDLE-WEAVER" if mountain == 1 else "ARBOR FABRICATOR"
-	_set_banner("%s\nWAVE %d%s" % [MOUNTAIN_TITLES[mountain], w, "  —  BOSS: " + boss_name if is_boss else ""])
+	_set_banner("%s\nWAVE %d%s\n[BACKSPACE] stop run" % [MOUNTAIN_TITLES[mountain], w, "  —  BOSS: " + boss_name if is_boss else ""])
 	var hp: float = (1.0 + hp_growth_per_wave * float(w - 1) + tier_hp_bonus * float(tier)) * (1.0 + extra_player_hp * float(_player_count() - 1))
 	var dmg: float = 1.0 + dmg_growth_per_wave * float(w - 1)
 	_spawn_squad(squad, tier, hp, dmg)
