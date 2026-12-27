@@ -78,7 +78,10 @@ var _clip_tracks: Dictionary = {}
 var _aim_time: float = 0.0
 var _aim_ready_blend: float = 0.0
 var _block_blend: float = 0.0
+var _block_t: float = 0.0
 var _parry_blend: float = 0.0
+var _parry_t: float = 0.0
+var _was_parrying: bool = false
 var _tempest_blend: float = 0.0
 
 var _melee_active: bool = false
@@ -199,7 +202,10 @@ func _reset_state() -> void:
 	_aim_time = 0.0
 	_aim_ready_blend = 0.0
 	_block_blend = 0.0
+	_block_t = 0.0
 	_parry_blend = 0.0
+	_parry_t = 0.0
+	_was_parrying = false
 	_tempest_blend = 0.0
 	_melee_active = false
 	_melee_t = 0.0
@@ -405,16 +411,28 @@ func apply_overlays(
 	if _aim_ready_blend > 0.01 and _clip_tracks.has("aim_ready"):
 		_sample_clip_overlay("aim_ready", _aim_time, _aim_ready_blend, true)
 
-	# 2. Upper-body Heavy Block (Vanguard), Parry (Phantom/Aegis), Bullet Tempest (Phantom)
+	# 2. Upper-body Heavy Block (Vanguard), Parry (all heroes), Bullet Tempest (Phantom)
 	var target_block: float = 1.0 if (_hero_id == 0 and is_blocking and active_anim != "heavy_block") else 0.0
-	_block_blend = lerpf(_block_blend, target_block, 1.0 - exp(-22.0 * dt))
+	if target_block > 0.5:
+		_block_t = minf(_block_t + dt, 0.25)
+	else:
+		_block_t = 0.0
+	_block_blend = lerpf(_block_blend, target_block, 1.0 - exp(-18.0 * dt))
 	if _block_blend > 0.01 and _clip_tracks.has("heavy_block"):
-		_sample_clip_overlay("heavy_block", 0.0, _block_blend, false)
+		_sample_clip_overlay("heavy_block", _block_t, _block_blend, false)
 
+	if is_parrying and not _was_parrying:
+		_parry_t = 0.0
+		notify_transition(0.055)
+	elif not is_parrying and _was_parrying:
+		notify_transition(0.065)
+	_was_parrying = is_parrying
+	if is_parrying:
+		_parry_t = minf(_parry_t + dt, 0.22)
 	var target_parry: float = 1.0 if is_parrying else 0.0
-	_parry_blend = lerpf(_parry_blend, target_parry, 1.0 - exp(-(32.0 if is_parrying else 14.0) * dt))
+	_parry_blend = lerpf(_parry_blend, target_parry, 1.0 - exp(-(18.0 if is_parrying else 14.0) * dt))
 	if _parry_blend > 0.01 and _clip_tracks.has("parry"):
-		_sample_clip_overlay("parry", 0.16, _parry_blend, false)
+		_sample_clip_overlay("parry", _parry_t, _parry_blend, false)
 
 	var target_tempest: float = 1.0 if (_hero_id == 1 and is_tempest) else 0.0
 	_tempest_blend = lerpf(_tempest_blend, target_tempest, 1.0 - exp(-18.0 * dt))
@@ -447,19 +465,19 @@ func apply_overlays(
 		_rotate_bone(_b_calf_l, Basis(skel_right, -0.32 * lc))
 		_rotate_bone(_b_calf_r, Basis(skel_right, -0.32 * lc))
 
-	# 5. Crosshair spine/head aim + Deadlock slide counter-rotation
-	var pitch_scale: float = 0.72 if is_sliding else (0.25 if is_mantling else (0.22 if (is_charging or is_slamming) else 1.0))
+	# 5. Crosshair spine/head aim + Deadlock slide torso counter-rotation
+	var pitch_scale: float = 0.78 if is_sliding else (0.25 if is_mantling else (0.22 if (is_charging or is_slamming) else 1.0))
 	var yaw_counter_weight: float = 0.0
 	if is_mantling or is_charging or is_slamming or is_tempest:
 		yaw_counter_weight = 0.0
 	elif is_sliding:
-		yaw_counter_weight = 0.88
+		yaw_counter_weight = 0.98
 	elif active_anim == "fly":
-		yaw_counter_weight = 0.78
+		yaw_counter_weight = 0.85
 	else:
-		yaw_counter_weight = 0.94
+		yaw_counter_weight = 0.95
 
-	var max_yaw: float = deg_to_rad(80.0 if is_sliding else 72.0)
+	var max_yaw: float = deg_to_rad(84.0 if is_sliding else 74.0)
 	var target_aim_yaw: float = clampf(-visual_yaw * yaw_counter_weight + mouse_turn * 0.14, -max_yaw, max_yaw)
 	var target_aim_pitch: float = clampf(cam_pitch * pitch_scale, deg_to_rad(-54.0), deg_to_rad(54.0))
 

@@ -12,7 +12,7 @@ const ANIM_MOVE_INPUT: int = 32
 const MELEE_SPEED_REFERENCE: float = 9.6
 const BASE_RUN_CYCLE_RATE: float = 0.75
 # Key times within each existing jump clip, in hero roster order.
-const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0.46, 0.750), Vector3(0.295, 0.51, 0.750)]
+const JUMP_MARKS: Array[Vector3] = [Vector3(0.24, 0.48, 0.80), Vector3(0.24, 0.48, 0.80), Vector3(0.24, 0.48, 0.80)]
 
 @export_group("Sync State")
 @export var state: int = State.NORMAL
@@ -1012,14 +1012,16 @@ func _update_visual_rig(delta: float) -> void:
 		target_pitch = 0.22
 	elif state == State.SLIDING:
 		target_pitch = 0.06
-	elif hero_id == 2 and is_smoke_mode:
-		target_pitch = maxf(target_pitch, 0.10)
+	elif hero_id == 2 and (is_smoke_mode or _active_anim == "fly"):
+		target_pitch = clampf(eff_fwd / ref_run, -0.45, 1.35) * (lean_max * 1.45) + 0.08
 
 	var target_roll: float = clampf(-eff_right / ref_run, -1.2, 1.2) * bank_max + clampf(_smoothed_mouse_turn * 0.045, -0.055, 0.055) + _anim_rig.get_wall_kick_roll()
 	if state == State.SLIDING:
 		target_roll *= 1.35
 	elif (roundi(hero_motion_sample.z) & ANIM_DASHING) != 0:
 		target_roll *= 1.55
+	elif hero_id == 2 and (is_smoke_mode or _active_anim == "fly"):
+		target_roll *= 1.45
 
 	var tilt_alpha: float = 1.0 - exp(-15.0 * delta)
 	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, tilt_alpha)
@@ -1076,7 +1078,7 @@ func _step_hero_animation_clip(delta: float) -> void:
 	# Mantle vault-up clip
 	if state == State.MANTLING and _anim_player.has_animation("mantle"):
 		if _active_anim != "mantle":
-			_anim_rig.notify_transition(0.045)
+			_anim_rig.notify_transition(0.068)
 			_active_anim = "mantle"
 			_anim_player.speed_scale = 1.0
 			_anim_player.play("mantle", 0.0)
@@ -1089,7 +1091,7 @@ func _step_hero_animation_clip(delta: float) -> void:
 	# Hero signature full-body action clips (Abrams Shoulder Charge / Seismic Slam)
 	if hero_id == 0 and is_bulldozer_charging and _anim_player.has_animation("charge"):
 		if _active_anim != "charge" or not _anim_player.is_playing():
-			_anim_rig.notify_transition(0.045)
+			_anim_rig.notify_transition(0.055)
 			_active_anim = "charge"
 			_anim_player.speed_scale = 1.25
 			_anim_player.play("charge", 0.0)
@@ -1101,7 +1103,7 @@ func _step_hero_animation_clip(delta: float) -> void:
 
 	if hero_id == 0 and is_shield_slamming and _anim_player.has_animation("slam"):
 		if _active_anim != "slam":
-			_anim_rig.notify_transition(0.045)
+			_anim_rig.notify_transition(0.055)
 			_active_anim = "slam"
 			_anim_player.speed_scale = 1.0
 			_anim_player.play("slam", 0.0)
@@ -1123,14 +1125,14 @@ func _step_hero_animation_clip(delta: float) -> void:
 		elif l_right > 2.0 and absf(l_right) > absf(l_fwd) and _anim_player.has_animation("dash_R"):
 			dash_clip = "dash_R"
 		if not _active_anim.begins_with("dash"):
-			_anim_rig.notify_transition(0.038)
+			_anim_rig.notify_transition(0.058)
 			_anim_player.speed_scale = 1.0
 			var dash_rate: float = maxf(0.5, (_anim_player.get_animation(dash_clip).length - 0.02) / maxf(dash_duration, 0.01))
 			_anim_player.play(dash_clip, 0.0, dash_rate)
 			_anim_player.advance(0.0)
 			_active_anim = dash_clip
 		elif phase != _shown_dash_phase:
-			_anim_rig.notify_transition(0.038)
+			_anim_rig.notify_transition(0.058)
 			var dash_rate2: float = maxf(0.5, (_anim_player.get_animation(dash_clip).length - 0.02) / maxf(dash_duration, 0.01))
 			_anim_player.play(dash_clip, 0.0, dash_rate2)
 			_anim_player.seek(0.0, true)
@@ -2073,6 +2075,7 @@ func _perform_wall_jump(wish_dir: Vector3, raw_wall_normal: Vector3) -> void:
 	_shake_amt = maxf(_shake_amt, 0.06)
 	var wall_side: float = global_transform.basis.x.dot(wall_normal)
 	_anim_rig.trigger_wall_kick(-1.0 if wall_side > 0.0 else 1.0)
+	_broadcast_action_anim(2 if wall_side > 0.0 else 3)
 
 func _try_start_mantle() -> bool:
 	if not Input.is_action_pressed("jump"):
@@ -2155,6 +2158,7 @@ func _perform_melee() -> void:
 	velocity.z = fwd.z * lunge_speed
 	_fov_pulse = maxf(_fov_pulse, 3.5)
 	_anim_rig.trigger_melee()
+	_broadcast_action_anim(0)
 
 	var is_bash: bool = (hero_id == 0) and (is_blocking or _dash_timer > 0.0 or state == State.SLIDING)
 	var cd_mult: float = enraged_bash_cd_mult if (is_bash and is_enraged) else 1.0
@@ -2168,6 +2172,21 @@ func _perform_melee() -> void:
 		_server_request_melee_rpc.rpc_id(1, global_position, fwd, cur_h, is_bash)
 	else:
 		_server_request_melee_rpc(global_position, fwd, cur_h, is_bash)
+
+func _broadcast_action_anim(action_id: int) -> void:
+	if multiplayer.has_multiplayer_peer() and is_multiplayer_authority():
+		_client_remote_action_anim_rpc.rpc(action_id)
+
+@rpc("authority", "call_remote", "unreliable")
+func _client_remote_action_anim_rpc(action_id: int) -> void:
+	if action_id == 0:
+		_anim_rig.trigger_melee()
+	elif action_id == 1:
+		_anim_rig.trigger_cast()
+	elif action_id == 2:
+		_anim_rig.trigger_wall_kick(-1.0)
+	elif action_id == 3:
+		_anim_rig.trigger_wall_kick(1.0)
 
 @rpc("any_peer", "call_local", "reliable")
 func _server_request_melee_rpc(origin: Vector3, fwd: Vector3, cur_h: float, is_bash: bool) -> void:
@@ -2824,6 +2843,7 @@ func cast_vine_mend() -> void:
 		return
 	_vine_mend_cd_left = vine_mend_cd
 	_anim_rig.trigger_cast()
+	_broadcast_action_anim(1)
 	var pt: Vector3 = _get_aim_ground_point(24.0, 5.0)
 	_trigger_callout("VINE MEND! (+%d%% MAX HP)" % roundi(vine_mend_heal_pct * 100.0))
 	if multiplayer.has_multiplayer_peer():
@@ -2857,6 +2877,7 @@ func cast_living_wall() -> void:
 		return
 	_living_wall_cd_left = living_wall_cd
 	_anim_rig.trigger_cast()
+	_broadcast_action_anim(1)
 	var pt: Vector3 = _get_aim_ground_point(14.0, 4.5)
 	var wall_yaw: float = rotation.y
 	_trigger_callout("LIVING WALL! (%d HP)" % roundi(living_wall_hp))
@@ -3177,6 +3198,7 @@ func cast_smoke_blade() -> void:
 		return
 	_phantom_slice_cd_left = phantom_slice_cd
 	_anim_rig.trigger_cast()
+	_broadcast_action_anim(1)
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var cam_from: Vector3 = camera.global_position
 	var cam_dir: Vector3 = -camera.global_transform.basis.z
@@ -3247,6 +3269,7 @@ func cast_suffocating_fog() -> void:
 		return
 	_suffocating_fog_cd_left = suffocating_fog_cd
 	_anim_rig.trigger_cast()
+	_broadcast_action_anim(1)
 	var pt: Vector3 = _get_aim_ground_point(20.0, 4.0)
 	_trigger_callout("SUFFOCATING FOG! (BLIND + DoT)")
 	if multiplayer.has_multiplayer_peer():
