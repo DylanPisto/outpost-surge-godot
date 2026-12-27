@@ -8,6 +8,8 @@ extends CharacterBody3D
 @export var patrol_amplitude: float = 0.0
 @export var patrol_axis: Vector3 = Vector3.RIGHT
 @export var is_heavy: bool = false
+## When true a subclass AI drives movement: no auto-respawn, no regen, no idle deceleration.
+@export var ai_controlled: bool = false
 
 @export_group("Shared Debuffs (Step 1)")
 @export var corruption_duration: float = 6.0
@@ -304,7 +306,7 @@ func _physics_process(delta: float) -> void:
 
 	if health <= 0.01:
 		_time_since_depleted += delta
-		if _time_since_depleted >= reset_after_seconds:
+		if _time_since_depleted >= reset_after_seconds and not ai_controlled:
 			health = max_health
 			position = _origin_pos
 			velocity = Vector3.ZERO
@@ -317,7 +319,7 @@ func _physics_process(delta: float) -> void:
 			_boss_milestone_accum = 0.0
 			reset_aggro()
 			status_dirty = true
-	elif _time_since_hit >= 2.8 and health < max_health:
+	elif _time_since_hit >= 2.8 and health < max_health and not ai_controlled:
 		health = minf(max_health, health + max_health * 0.9 * delta)
 		status_dirty = true
 
@@ -351,7 +353,7 @@ func _physics_process(delta: float) -> void:
 		var diff: Vector3 = target_xz - global_position
 		velocity.x = lerpf(velocity.x, diff.x * 8.0, minf(1.0, delta * 10.0))
 		velocity.z = lerpf(velocity.z, diff.z * 8.0, minf(1.0, delta * 10.0))
-	else:
+	elif not ai_controlled:
 		velocity.x = lerpf(velocity.x, 0.0, minf(1.0, delta * 7.5))
 		velocity.z = lerpf(velocity.z, 0.0, minf(1.0, delta * 7.5))
 

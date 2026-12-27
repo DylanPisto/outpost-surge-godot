@@ -1,0 +1,158 @@
+class_name ArenaSpawner
+extends Node3D
+## Server-authoritative Combat Arena for Mountain 1 (The Tallow Foundry).
+## Step on the glowing pad to start. Deliberate combo squads (no random trickle), escalating forever.
+
+enum RunState { IDLE, COUNTDOWN, ACTIVE, INTERMISSION }
+
+const SQUADS: Array[Dictionary] = [
+	{"archer": 2, "sapper": 1},
+	{"sapper": 3, "archer": 2},
+	{"brute": 1, "medic": 1, "sapper": 2},
+	{"brute": 1, "medic": 1, "sapper": 2, "archer": 2}, # Foundry Crucible
+	{"weaver": 1, "sapper": 2, "archer": 1},            # Boss: Candle-Weaver
+]
+const KIND_KEYS: Dictionary = {"archer": 0, "sapper": 1, "medic": 2, "brute": 3, "weaver": 4}
+
+@export var arena_radius: float = 12.0
+@export var countdown_seconds: float = 4.0
+@export var intermission_seconds: float = 5.0
+@export var spawn_stagger: float = 0.35
+@export var hp_growth_per_wave: float = 0.14
+@export var dmg_growth_per_wave: float = 0.07
+@export var extra_player_hp: float = 0.55
+@export var tier_hp_bonus: float = 0.45
+
+var state: int = RunState.IDLE
+var wave: int = 0
+var _timer: float = 0.0
+var _enemy_seq: int = 0
+var _spawning: bool = false
+var _players_on_pad: int = 0
+
+@onready var enemies: Node3D = $Enemies
+@onready var pad: Area3D = $StartPad
+@onready var banner: Label3D = $Banner
+
+func _ready() -> void:
+	add_to_group("arena_spawner")
+	pad.collision_mask = 2
+	pad.body_entered.connect(_on_pad_entered)
+	_set_banner("COMBAT ARENA — THE TALLOW FOUNDRY\nStep on the pad to begin")
+
+func _is_server_or_solo() -> bool:
+	return not multiplayer.has_multiplayer_peer() or multiplayer.is_server()
+
+func _on_pad_entered(body: Node3D) -> void:
+	if not _is_server_or_solo() or state != RunState.IDLE:
+		return
+	if body is PlayerController:
+		start_run()
+
+func start_run() -> void:
+	if not _is_server_or_solo() or state != RunState.IDLE:
+		return
+	wave = 0
+	state = RunState.COUNTDOWN
+	_timer = countdown_seconds
+	_set_banner("GET READY…")
+
+func stop_run() -> void:
+	if not _is_server_or_solo():
+		return
+	state = RunState.IDLE
+	for e: FoundryEnemy in alive_enemies():
+		e.take_damage(1.0e9, Vector3.ZERO, false, 0.0, Vector3.ZERO, 0)
+	_set_banner("RUN ENDED — reached wave %d\nStep on the pad to try again" % wave)
+
+func alive_enemies() -> Array[FoundryEnemy]:
+	var out: Array[FoundryEnemy] = []
+	for n: Node in enemies.get_children():
+		var e: FoundryEnemy = n as FoundryEnemy
+		if e != null and not e.is_dead():
+			out.append(e)
+	return out
+
+func _physics_process(delta: float) -> void:
+	if not _is_server_or_solo():
+		return
+	match state:
+		RunState.COUNTDOWN:
+			_timer -= delta
+			if _timer <= 0.0:
+				_begin_wave(wave + 1)
+		RunState.ACTIVE:
+			if not _spawning and alive_enemies().is_empty():
+				state = RunState.INTERMISSION
+				_timer = intermission_seconds
+				_set_banner("WAVE %d CLEARED\nNext squad in %d…" % [wave, int(ceil(_timer))])
+		RunState.INTERMISSION:
+			_timer -= delta
+			_set_banner("WAVE %d CLEARED\nNext squad in %d…" % [wave, int(ceil(maxf(_timer, 0.0)))])
+			if _timer <= 0.0:
+				_begin_wave(wave + 1)
+
+func _player_count() -> int:
+	return maxi(1, get_tree().get_nodes_in_group("player").size())
+
+func _begin_wave(w: int) -> void:
+	wave = w
+	state = RunState.ACTIVE
+	var idx: int = (w - 1) % SQUADS.size()
+	var tier: int = (w - 1) / SQUADS.size()
+	var squad: Dictionary = SQUADS[idx]
+	var is_boss: bool = squad.has("weaver")
+	_set_banner("WAVE %d%s" % [w, "  —  BOSS: CANDLE-WEAVER" if is_boss else ""])
+	var hp: float = (1.0 + hp_growth_per_wave * float(w - 1) + tier_hp_bonus * float(tier)) * (1.0 + extra_player_hp * float(_player_count() - 1))
+	var dmg: float = 1.0 + dmg_growth_per_wave * float(w - 1)
+	_spawn_squad(squad, tier, hp, dmg)
+
+func _spawn_squad(squad: Dictionary, tier: int, hp: float, dmg: float) -> void:
+	_spawning = true
+	var list: Array[int] = []
+	for key: Variant in squad.keys():
+		var count: int = int(squad[key]) + (tier if (key == "sapper" or key == "archer") else 0)
+		for i: int in range(count):
+			list.append(int(KIND_KEYS[key]))
+	list.shuffle()
+	var ring_i: int = 0
+	for k: int in list:
+		var ang: float = TAU * (float(ring_i) / float(maxi(1, list.size()))) + randf() * 0.4
+		ring_i += 1
+		var pos: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * (arena_radius * (0.55 if k == FoundryEnemy.Kind.WEAVER else 0.9))
+		_spawn_enemy(k, pos, hp, dmg)
+		await get_tree().create_timer(spawn_stagger).timeout
+	_spawning = false
+
+func spawn_adds(k: int, count: int, near: Vector3) -> void:
+	if not _is_server_or_solo():
+		return
+	for i: int in range(count):
+		var ang: float = randf() * TAU
+		_spawn_enemy(k, near + Vector3(cos(ang), 0.0, sin(ang)) * 5.0, 1.0 + hp_growth_per_wave * float(wave - 1), 1.0 + dmg_growth_per_wave * float(wave - 1))
+
+func _spawn_enemy(k: int, pos: Vector3, hp: float, dmg: float) -> void:
+	_enemy_seq += 1
+	var nm: String = "E%d" % _enemy_seq
+	if multiplayer.has_multiplayer_peer():
+		_spawn_enemy_rpc.rpc(k, nm, pos, hp, dmg)
+	else:
+		_spawn_enemy_rpc(k, nm, pos, hp, dmg)
+
+@rpc("authority", "call_local", "reliable")
+func _spawn_enemy_rpc(k: int, nm: String, pos: Vector3, hp: float, dmg: float) -> void:
+	var e: FoundryEnemy = FoundryEnemy.new()
+	e.name = nm
+	e.configure(k, hp, dmg)
+	e.position = pos - global_position + Vector3(0.0, 0.05, 0.0)
+	enemies.add_child(e)
+
+func _set_banner(text: String) -> void:
+	if multiplayer.has_multiplayer_peer():
+		_banner_rpc.rpc(text)
+	else:
+		_banner_rpc(text)
+
+@rpc("authority", "call_local", "reliable")
+func _banner_rpc(text: String) -> void:
+	banner.text = text

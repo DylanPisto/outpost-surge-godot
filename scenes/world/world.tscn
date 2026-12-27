@@ -1,4 +1,4 @@
-[gd_scene load_steps=22 format=3 uid="uid://c6worldgreybox01"]
+[gd_scene load_steps=25 format=3 uid="uid://c6worldgreybox01"]
 
 [ext_resource type="Script" path="res://scripts/world/world.gd" id="1_world"]
 [ext_resource type="Script" path="res://scripts/network/network_manager.gd" id="2_netmgr"]
@@ -6,6 +6,7 @@
 [ext_resource type="Script" path="res://scripts/world/bounce_pad.gd" id="4_bounce"]
 [ext_resource type="Script" path="res://scripts/world/parry_station.gd" id="5_parry"]
 [ext_resource type="PackedScene" path="res://scenes/world/enemy_lineup.tscn" id="6_enemy_lineup"]
+[ext_resource type="Script" path="res://scripts/world/arena_spawner.gd" id="99_arena"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_gym"]
 sky_top_color = Color(0.14, 0.2, 0.3, 1)
@@ -73,6 +74,12 @@ size = Vector3(4, 2.4, 4)
 [sub_resource type="SphereMesh" id="SphereMesh_emitter_orb"]
 radius = 0.45
 height = 0.9
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_arena_pad"]
+size = Vector3(3.4, 2.4, 3.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_arena_pad"]
+size = Vector3(3.4, 0.08, 3.4)
 
 [node name="World" type="Node3D"]
 script = ExtResource("1_world")
@@ -399,3 +406,26 @@ billboard = 1
 modulate = Color(0.28, 0.86, 1, 1)
 text = "ARC BOUNCE PAD ->"
 font_size = 38
+
+[node name="ArenaSpawner" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -24, 0, 31)
+script = ExtResource("99_arena")
+
+[node name="Enemies" type="Node3D" parent="ArenaSpawner"]
+
+[node name="StartPad" type="Area3D" parent="ArenaSpawner"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12, 1.2, 0)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="ArenaSpawner/StartPad"]
+shape = SubResource("BoxShape3D_arena_pad")
+
+[node name="PadVisual" type="MeshInstance3D" parent="ArenaSpawner/StartPad"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.16, 0)
+mesh = SubResource("BoxMesh_arena_pad")
+
+[node name="Banner" type="Label3D" parent="ArenaSpawner"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12, 3.4, 0)
+billboard = 1
+modulate = Color(1, 0.74, 0.3, 1)
+text = "COMBAT ARENA"
+font_size = 40

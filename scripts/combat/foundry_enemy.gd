@@ -1,0 +1,944 @@
+class_name FoundryEnemy
+extends GymDummy
+## Mountain 1 "Tallow Foundry" enemy. One script, five kinds, each with a distinct brain and attack set.
+## All AI, damage and cooldowns run on the server/host; clients only play replicated clips and visuals.
+
+enum Kind { ARCHER, SAPPER, MEDIC, BRUTE, WEAVER }
+enum AI { SPAWN, CHASE, TELEGRAPH, ATTACK, RECOVER, STAGGERED, DEAD }
+
+const MODELS: Array[String] = [
+	"res://assets/models/enemies/lineup/candle-archer.glb",
+	"res://assets/models/enemies/lineup/candle-sapper.glb",
+	"res://assets/models/enemies/lineup/candle-medic.glb",
+	"res://assets/models/enemies/lineup/candle-brute.glb",
+	"res://assets/models/enemies/lineup/candle-weaver.glb",
+]
+const KIND_NAMES: Array[String] = ["CANDLE ARCHER", "CANDLE SAPPER", "CANDLE MEDIC", "CANDLE BRUTE", "CANDLE-WEAVER"]
+const BASE_HP: Array[float] = [150.0, 90.0, 170.0, 900.0, 4200.0]
+const MOVE_SPEED: Array[float] = [5.5, 8.6, 5.0, 3.7, 4.6]
+const BODY_HEIGHT: Array[float] = [1.9, 1.6, 1.9, 2.8, 2.6]
+const BODY_RADIUS: Array[float] = [0.42, 0.40, 0.42, 0.80, 1.05]
+const MODEL_TARGET_SIZE: Array[float] = [1.9, 1.6, 1.9, 2.9, 4.2]
+
+## clip names, timings and cooldowns for every attack (seconds). Impact times come from ANIMATION_MANIFEST.md.
+const ATTACKS: Dictionary = {
+	"bolt": {"tele": "telegraph_bolt", "atk": "attack_bolt", "tele_t": 0.80, "impact": 0.05, "dur": 0.46, "cd": 2.6},
+	"lob": {"tele": "telegraph_lob", "atk": "attack_lob", "tele_t": 0.95, "impact": 0.10, "dur": 0.54, "cd": 7.0},
+	"dive": {"tele": "telegraph_fuse", "atk": "attack_dive", "tele_t": 0.75, "impact": 0.50, "dur": 0.58, "cd": 99.0},
+	"cauterize": {"tele": "telegraph_slam", "atk": "attack_slam", "tele_t": 1.05, "impact": 0.09, "dur": 0.58, "cd": 7.5},
+	"quake": {"tele": "telegraph_slam", "atk": "attack_slam", "tele_t": 0.95, "impact": 0.08, "dur": 0.71, "cd": 8.0},
+	"backhand": {"tele": "telegraph_backhand", "atk": "attack_backhand", "tele_t": 0.60, "impact": 0.10, "dur": 0.50, "cd": 3.2},
+	"web": {"tele": "telegraph_web", "atk": "attack_web", "tele_t": 0.75, "impact": 0.08, "dur": 0.58, "cd": 6.0},
+	"lunge": {"tele": "telegraph_lunge", "atk": "attack_lunge", "tele_t": 0.70, "impact": 0.10, "dur": 0.71, "cd": 5.0},
+	"flame": {"tele": "telegraph_flame", "atk": "attack_flame_sweep", "tele_t": 1.05, "impact": 0.20, "dur": 1.58, "cd": 12.0},
+}
+
+@export_group("Scaling")
+@export var hp_mult: float = 1.0
+@export var dmg_mult: float = 1.0
+@export var spawn_grace: float = 0.9
+@export var recover_time: float = 0.45
+
+@export_group("Archer")
+@export var archer_bolt_damage: float = 16.0
+@export var archer_bolt_speed: float = 24.0
+@export var archer_preferred_min: float = 9.0
+@export var archer_preferred_max: float = 18.0
+@export var slick_radius: float = 3.2
+@export var slick_duration: float = 6.0
+@export var slick_tick_damage: float = 7.0
+@export var lob_flight_time: float = 0.9
+
+@export_group("Sapper")
+@export var sapper_blast_radius: float = 4.6
+@export var sapper_blast_damage: float = 46.0
+@export var sapper_dive_range: float = 8.5
+
+@export_group("Medic")
+@export var medic_ring_radius: float = 5.2
+@export var medic_ring_damage: float = 26.0
+@export var medic_heal_per_sec: float = 0.12
+@export var medic_tether_range: float = 17.0
+
+@export_group("Brute")
+@export var brute_quake_damage: float = 52.0
+@export var brute_quake_length: float = 13.0
+@export var brute_quake_width: float = 3.6
+@export var brute_quake_speed: float = 34.0
+@export var brute_backhand_damage: float = 32.0
+@export var brute_backhand_reach: float = 3.6
+
+@export_group("Weaver")
+@export var weaver_web_damage: float = 17.0
+@export var weaver_web_speed: float = 15.0
+@export var weaver_lunge_damage: float = 48.0
+@export var weaver_lunge_speed: float = 15.0
+@export var weaver_flame_damage: float = 15.0
+@export var weaver_flame_range: float = 10.5
+@export var weaver_phase2_hp: float = 0.66
+@export var weaver_phase3_hp: float = 0.33
+
+var kind: int = Kind.ARCHER
+var ai: int = AI.SPAWN
+var phase: int = 1
+
+var _state_t: float = 0.0
+var _attack: String = ""
+var _impact_done: bool = false
+var _target: Node3D = null
+var _locked_pos: Vector3 = Vector3.ZERO
+var _locked_dir: Vector3 = Vector3.FORWARD
+var _cd: Dictionary = {}
+var _strafe_sign: float = 1.0
+var _strafe_t: float = 0.0
+var _hit_peers: Dictionary = {}
+var _dead_t: float = 0.0
+var _current_clip: String = ""
+var _yaw_accum: float = 0.0
+var _tether_ally: FoundryEnemy = null
+var _tether_name: String = ""
+var _tether_vis: MeshInstance3D = null
+var _heal_push_accum: float = 0.0
+var _flame_beam: MeshInstance3D = null
+var _tele_light: OmniLight3D = null
+var _visual: Node3D = null
+var _anim: AnimationPlayer = null
+var _orb_seq: int = 0
+var _quake_front: float = 0.0
+var _flame_hit_cd: Dictionary = {}
+var _summon_cd: float = 0.0
+
+func configure(p_kind: int, p_hp_mult: float, p_dmg_mult: float) -> void:
+	kind = p_kind
+	hp_mult = p_hp_mult
+	dmg_mult = p_dmg_mult
+	max_health = BASE_HP[kind] * hp_mult
+	health = max_health
+	is_heavy = kind == Kind.BRUTE or kind == Kind.WEAVER
+	dummy_name = KIND_NAMES[kind]
+	reset_after_seconds = 9999.0
+	ai_controlled = true
+	if kind == Kind.WEAVER:
+		boss_milestone_chunk = 220.0
+
+func _build_capsule() -> void:
+	_torso_mat = StandardMaterial3D.new()
+	_head_mat = StandardMaterial3D.new()
+	var rad: float = BODY_RADIUS[kind]
+	var body_h: float = BODY_HEIGHT[kind]
+	_weakpoint_y = body_h * 0.72
+	var col: CollisionShape3D = CollisionShape3D.new()
+	var cap: CapsuleShape3D = CapsuleShape3D.new()
+	cap.radius = rad
+	cap.height = maxf(body_h, rad * 2.0 + 0.1)
+	col.shape = cap
+	col.position = Vector3(0.0, cap.height * 0.5, 0.0)
+	add_child(col)
+
+	_visual = Node3D.new()
+	_visual.name = "Visual"
+	add_child(_visual)
+	var model_scene: PackedScene = load(MODELS[kind]) as PackedScene
+	if model_scene != null:
+		var model: Node3D = model_scene.instantiate() as Node3D
+		model.rotation.y = PI
+		_visual.add_child(model)
+		_anim = _find_anim(model)
+		if _anim != null:
+			for clip_name: String in ["idle", "walk", "run", "attack_tether"]:
+				if _anim.has_animation(clip_name):
+					_anim.get_animation(clip_name).loop_mode = Animation.LOOP_LINEAR
+		_fit_model()
+	_hp_label = Label3D.new()
+	_hp_label.position = Vector3(0.0, body_h + 0.5, 0.0)
+	_hp_label.font_size = 30
+	_hp_label.outline_size = 7
+	_hp_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	add_child(_hp_label)
+	_update_label()
+
+	_tele_light = OmniLight3D.new()
+	_tele_light.position = Vector3(0.0, body_h * 0.6, 0.0)
+	_tele_light.omni_range = 5.0 + rad * 2.0
+	_tele_light.light_energy = 0.0
+	_tele_light.light_color = Color(1.0, 0.5, 0.15)
+	add_child(_tele_light)
+
+	if kind == Kind.WEAVER:
+		_flame_beam = MeshInstance3D.new()
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = Vector3(0.9, 0.7, weaver_flame_range)
+		_flame_beam.mesh = bm
+		_flame_beam.position = Vector3(0.0, 0.7, -weaver_flame_range * 0.5 - 0.5)
+		var fm: StandardMaterial3D = StandardMaterial3D.new()
+		fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fm.albedo_color = Color(1.0, 0.5, 0.12, 0.55)
+		_flame_beam.material_override = fm
+		_flame_beam.visible = false
+		add_child(_flame_beam)
+
+func _find_anim(n: Node) -> AnimationPlayer:
+	if n is AnimationPlayer:
+		return n as AnimationPlayer
+	for c: Node in n.get_children():
+		var r: AnimationPlayer = _find_anim(c)
+		if r != null:
+			return r
+	return null
+
+func _collect_meshes(n: Node, out: Array[MeshInstance3D]) -> void:
+	if n is MeshInstance3D:
+		out.append(n as MeshInstance3D)
+	for c: Node in n.get_children():
+		_collect_meshes(c, out)
+
+func _fit_model() -> void:
+	var meshes: Array[MeshInstance3D] = []
+	_collect_meshes(_visual, meshes)
+	var have: bool = false
+	var merged: AABB = AABB()
+	for mi: MeshInstance3D in meshes:
+		var bb: AABB = mi.global_transform * mi.get_aabb()
+		if not have:
+			merged = bb
+			have = true
+		else:
+			merged = merged.merge(bb)
+	if not have or merged.size.y < 0.05:
+		return
+	var span: float = merged.size.y if kind != Kind.WEAVER else maxf(merged.size.x, maxf(merged.size.y, merged.size.z))
+	var s: float = MODEL_TARGET_SIZE[kind] / maxf(span, 0.05)
+	_visual.scale = Vector3.ONE * s
+	_visual.position.y = -(merged.position.y - global_position.y) * s
+
+# --------------------------------------------------------------------------------------------
+# Replicated presentation
+# --------------------------------------------------------------------------------------------
+
+func _net_clip(clip: String, speed: float = 1.0) -> void:
+	if clip == _current_clip:
+		return
+	_current_clip = clip
+	if multiplayer.has_multiplayer_peer():
+		_play_clip_rpc.rpc(clip, speed)
+	else:
+		_play_clip_rpc(clip, speed)
+
+@rpc("authority", "call_local", "reliable")
+func _play_clip_rpc(clip: String, speed: float) -> void:
+	if clip == "death":
+		collision_layer = 0
+		if _hp_label != null:
+			_hp_label.visible = false
+	if _anim == null or not _anim.has_animation(clip):
+		return
+	_anim.play(clip, 0.12, speed)
+
+@rpc("authority", "call_local", "reliable")
+func _tele_light_rpc(on: bool, col: Color) -> void:
+	if _tele_light != null:
+		_tele_light.light_energy = 4.0 if on else 0.0
+		_tele_light.light_color = col
+
+@rpc("authority", "call_local", "reliable")
+func _flame_rpc(on: bool) -> void:
+	if _flame_beam != null:
+		_flame_beam.visible = on
+
+@rpc("authority", "call_local", "reliable")
+func _indicator_rpc(shape: int, pos: Vector3, yaw: float, a: float, b: float, dur: float, col: Color) -> void:
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	if shape == 0:
+		var cyl: CylinderMesh = CylinderMesh.new()
+		cyl.top_radius = a
+		cyl.bottom_radius = a
+		cyl.height = 0.05
+		cyl.radial_segments = 40
+		mi.mesh = cyl
+	else:
+		var bm: BoxMesh = BoxMesh.new()
+		bm.size = Vector3(b, 0.05, a)
+		mi.mesh = bm
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = Color(col.r, col.g, col.b, 0.38)
+	mi.material_override = mat
+	get_parent().add_child(mi)
+	mi.global_position = pos + Vector3(0.0, 0.06, 0.0)
+	mi.rotation.y = yaw
+	if shape == 1:
+		# box is centred; shift so the strip starts at pos and extends forward (-Z)
+		mi.global_position += Vector3(-sin(yaw), 0.0, -cos(yaw)) * (a * 0.5)
+	var tw: Tween = mi.create_tween()
+	tw.tween_property(mat, "albedo_color:a", 0.75, dur * 0.85)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.18)
+	tw.tween_callback(mi.queue_free)
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _sync_yaw_rpc(yaw: float) -> void:
+	rotation.y = yaw
+
+@rpc("authority", "call_local", "reliable")
+func _spawn_orb_rpc(orb_name: String, spawn_pos: Vector3, vel: Vector3, dmg: float, col: Color) -> void:
+	var orb: EnemyOrb = EnemyOrb.new()
+	orb.name = orb_name
+	orb.setup(spawn_pos, vel, dmg, col, self, false)
+	get_parent().add_child(orb)
+	orb.global_position = spawn_pos
+
+@rpc("authority", "call_local", "reliable")
+func _spawn_slick_rpc(pos: Vector3, delay: float) -> void:
+	var slick: WaxSlick = WaxSlick.new()
+	slick.setup(pos, slick_radius, slick_duration, delay, slick_tick_damage * dmg_mult, self)
+	get_parent().add_child(slick)
+	slick.global_position = pos
+
+@rpc("authority", "call_local", "reliable")
+func _blast_fx_rpc(pos: Vector3, radius: float, col: Color) -> void:
+	VfxManager.spawn_burst(get_parent(), pos + Vector3(0.0, 0.5, 0.0), col, radius * 0.2, radius, 0.35)
+
+@rpc("authority", "call_local", "reliable")
+func _despawn_rpc() -> void:
+	queue_free()
+
+@rpc("authority", "call_local", "reliable")
+func _tether_rpc(ally_name: String) -> void:
+	_tether_name = ally_name
+
+func _process(_delta: float) -> void:
+	_update_tether_visual()
+
+func _update_tether_visual() -> void:
+	if kind != Kind.MEDIC:
+		return
+	var ally: Node3D = null
+	if not _tether_name.is_empty():
+		ally = get_parent().get_node_or_null(_tether_name) as Node3D
+	if ally == null or ai == AI.DEAD:
+		if _tether_vis != null:
+			_tether_vis.visible = false
+		return
+	if _tether_vis == null:
+		_tether_vis = MeshInstance3D.new()
+		var cyl: CylinderMesh = CylinderMesh.new()
+		cyl.top_radius = 0.07
+		cyl.bottom_radius = 0.07
+		cyl.height = 1.0
+		_tether_vis.mesh = cyl
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(0.35, 1.0, 0.55)
+		_tether_vis.material_override = mat
+		get_parent().add_child(_tether_vis)
+		_tether_vis.top_level = true
+	var a: Vector3 = global_position + Vector3(0.0, 1.4, 0.0)
+	var b: Vector3 = ally.global_position + Vector3(0.0, 1.2, 0.0)
+	var d: Vector3 = b - a
+	if d.length() < 0.2:
+		_tether_vis.visible = false
+		return
+	_tether_vis.visible = true
+	var up: Vector3 = d.normalized()
+	var ref: Vector3 = Vector3.RIGHT if absf(up.dot(Vector3.RIGHT)) < 0.95 else Vector3.FORWARD
+	var xax: Vector3 = up.cross(ref).normalized()
+	var zax: Vector3 = xax.cross(up).normalized()
+	_tether_vis.global_transform = Transform3D(Basis(xax, up * d.length(), zax), (a + b) * 0.5)
+
+func _exit_tree() -> void:
+	if _tether_vis != null and is_instance_valid(_tether_vis):
+		_tether_vis.queue_free()
+
+# --------------------------------------------------------------------------------------------
+# Server brain
+# --------------------------------------------------------------------------------------------
+
+func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool = false, stagger_sec: float = 0.0, hit_pos: Vector3 = Vector3.ZERO, attacker_peer: int = 0) -> void:
+	if ai == AI.DEAD:
+		return
+	var st: float = stagger_sec
+	# Brute carries super-armour through its Boiler-Hammer Quake; the Weaver can only be staggered between attacks
+	if (kind == Kind.BRUTE and _attack == "quake" and (ai == AI.TELEGRAPH or ai == AI.ATTACK)) or (kind == Kind.WEAVER and (ai == AI.TELEGRAPH or ai == AI.ATTACK)):
+		st = 0.0
+	super.take_damage(amount, impulse, is_crit, st, hit_pos, attacker_peer)
+	if _is_authority_host() and health <= 0.01:
+		_die()
+
+func _physics_process(delta: float) -> void:
+	if _is_authority_host():
+		if ai == AI.DEAD:
+			_dead_t += delta
+			velocity.x = 0.0
+			velocity.z = 0.0
+			if _dead_t >= 3.5:
+				if multiplayer.has_multiplayer_peer():
+					_despawn_rpc.rpc()
+				else:
+					queue_free()
+				return
+		else:
+			_ai_tick(delta)
+			_yaw_accum += delta
+			if _yaw_accum >= 0.05 and multiplayer.has_multiplayer_peer():
+				_yaw_accum = 0.0
+				_sync_yaw_rpc.rpc(rotation.y)
+	super._physics_process(delta)
+
+func _die() -> void:
+	if ai == AI.DEAD:
+		return
+	ai = AI.DEAD
+	_dead_t = 0.0
+	health = 0.0
+	_attack = ""
+	_net_clip("death")
+	if multiplayer.has_multiplayer_peer():
+		_tele_light_rpc.rpc(false, Color.WHITE)
+		_tether_rpc.rpc("")
+		if kind == Kind.WEAVER:
+			_flame_rpc.rpc(false)
+	_broadcast_status()
+
+func is_dead() -> bool:
+	return ai == AI.DEAD
+
+func _players() -> Array[Node3D]:
+	var out: Array[Node3D] = []
+	for n: Node in get_tree().get_nodes_in_group("player"):
+		var p: Node3D = n as Node3D
+		if p != null and is_instance_valid(p) and p.has_method("receive_hit"):
+			out.append(p)
+	return out
+
+func _pick_target() -> Node3D:
+	var best: Node3D = null
+	var best_d: float = 1.0e9
+	var top_peer_player: Node3D = null
+	for p: Node3D in _players():
+		if bool(p.get("is_wraith_smoke")):
+			continue
+		var d: float = p.global_position.distance_to(global_position)
+		if top_threat_peer > 0 and p.get_multiplayer_authority() == top_threat_peer and d < 45.0:
+			top_peer_player = p
+		if d < best_d:
+			best_d = d
+			best = p
+	return top_peer_player if top_peer_player != null else best
+
+func _flat(v: Vector3) -> Vector3:
+	return Vector3(v.x, 0.0, v.z)
+
+func _dir_to(p: Vector3) -> Vector3:
+	var d: Vector3 = _flat(p - global_position)
+	return d.normalized() if d.length_squared() > 0.0001 else -global_transform.basis.z
+
+func _face(dir: Vector3, delta: float, rate: float = 10.0) -> void:
+	if dir.length_squared() < 0.0001:
+		return
+	rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), clampf(rate * delta, 0.0, 1.0))
+
+func _fwd() -> Vector3:
+	return _flat(-global_transform.basis.z).normalized()
+
+func _move(dir: Vector3, speed: float, delta: float) -> void:
+	var want: Vector3 = dir * speed
+	velocity.x = lerpf(velocity.x, want.x, clampf(delta * 9.0, 0.0, 1.0))
+	velocity.z = lerpf(velocity.z, want.z, clampf(delta * 9.0, 0.0, 1.0))
+
+func _halt(delta: float) -> void:
+	velocity.x = lerpf(velocity.x, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+	velocity.z = lerpf(velocity.z, 0.0, clampf(delta * 12.0, 0.0, 1.0))
+
+func _ready_cd(n: String) -> bool:
+	return float(_cd.get(n, 0.0)) <= 0.0
+
+func _loco_clip(speed: float) -> void:
+	var h: float = Vector2(velocity.x, velocity.z).length()
+	var clip: String = "idle"
+	if h > 4.2 and _anim != null and _anim.has_animation("run"):
+		clip = "run"
+	elif h > 0.6:
+		clip = "walk"
+	if kind == Kind.MEDIC and _tether_ally != null and h < 0.8:
+		clip = "attack_tether"
+	_net_clip(clip, clampf(speed, 0.6, 1.6))
+
+func _ai_tick(delta: float) -> void:
+	if health <= 0.01:
+		_die()
+		return
+	_state_t += delta
+	for k: Variant in _cd.keys():
+		_cd[k] = maxf(0.0, float(_cd[k]) - delta)
+	_summon_cd = maxf(0.0, _summon_cd - delta)
+	if kind == Kind.WEAVER:
+		_update_phase()
+	if stagger_timer > 0.0:
+		if ai != AI.STAGGERED:
+			_enter_stagger()
+		_halt(delta)
+		return
+	elif ai == AI.STAGGERED:
+		ai = AI.CHASE
+		_state_t = 0.0
+		_current_clip = ""
+	_target = _pick_target()
+	if blind_time_left > 0.0:
+		if ai == AI.TELEGRAPH or ai == AI.ATTACK:
+			_cancel_attack()
+		_net_clip("walk")
+		return
+	match ai:
+		AI.SPAWN:
+			_halt(delta)
+			_net_clip("idle")
+			if _state_t >= spawn_grace:
+				ai = AI.CHASE
+				_state_t = 0.0
+		AI.CHASE:
+			_tick_chase(delta)
+		AI.TELEGRAPH:
+			_tick_telegraph(delta)
+		AI.ATTACK:
+			_tick_attack(delta)
+		AI.RECOVER:
+			_halt(delta)
+			if _state_t >= recover_time:
+				ai = AI.CHASE
+				_state_t = 0.0
+	if kind == Kind.MEDIC:
+		_tick_medic_tether(delta)
+
+func _enter_stagger() -> void:
+	_cancel_attack()
+	ai = AI.STAGGERED
+	_state_t = 0.0
+	_current_clip = ""
+	_net_clip("stagger")
+	if kind == Kind.MEDIC:
+		_set_tether(null)
+
+func _cancel_attack() -> void:
+	_attack = ""
+	ai = AI.RECOVER
+	_state_t = 0.0
+	_current_clip = ""
+	if multiplayer.has_multiplayer_peer():
+		_tele_light_rpc.rpc(false, Color.WHITE)
+		if kind == Kind.WEAVER:
+			_flame_rpc.rpc(false)
+	else:
+		_tele_light_rpc(false, Color.WHITE)
+
+# ---- chase / decision making per kind -------------------------------------------------------
+
+func _tick_chase(delta: float) -> void:
+	if _target == null:
+		_halt(delta)
+		_net_clip("idle")
+		return
+	var to_t: Vector3 = _dir_to(_target.global_position)
+	var dist: float = _flat(_target.global_position - global_position).length()
+	var spd: float = MOVE_SPEED[kind]
+	match kind:
+		Kind.ARCHER:
+			_face(to_t, delta, 9.0)
+			if dist < archer_preferred_min:
+				_move(-to_t, spd * 1.1, delta)
+			elif dist > archer_preferred_max:
+				_move(to_t, spd, delta)
+			else:
+				_strafe_t -= delta
+				if _strafe_t <= 0.0:
+					_strafe_t = randf_range(1.6, 3.2)
+					_strafe_sign = -_strafe_sign
+				_move(to_t.cross(Vector3.UP) * _strafe_sign, spd * 0.7, delta)
+			if dist < 28.0:
+				if _ready_cd("lob") and dist > 7.0 and randf() < 0.012:
+					_begin_attack("lob")
+				elif _ready_cd("bolt"):
+					_begin_attack("bolt")
+		Kind.SAPPER:
+			_face(to_t, delta, 12.0)
+			_move(to_t, spd, delta)
+			if dist <= sapper_dive_range and _ready_cd("dive"):
+				_begin_attack("dive")
+		Kind.MEDIC:
+			_tick_medic_move(delta, to_t, dist, spd)
+		Kind.BRUTE:
+			_face(to_t, delta, 5.0)
+			_move(to_t, spd, delta)
+			if dist < brute_backhand_reach - 0.4 and _ready_cd("backhand"):
+				_begin_attack("backhand")
+			elif dist > 4.0 and dist < 14.0 and _ready_cd("quake"):
+				_begin_attack("quake")
+		Kind.WEAVER:
+			_face(to_t, delta, 4.0)
+			var keep: float = 7.0
+			if dist > keep + 2.0:
+				_move(to_t, spd, delta)
+			elif dist < keep - 3.0:
+				_move(-to_t, spd * 0.5, delta)
+			else:
+				_halt(delta)
+			_weaver_choose(dist)
+	if ai == AI.CHASE:
+		_loco_clip(1.0)
+
+func _tick_medic_move(delta: float, to_t: Vector3, dist: float, spd: float) -> void:
+	var wounded: FoundryEnemy = _find_wounded_ally()
+	_face(to_t, delta, 7.0)
+	var anchor: Vector3 = global_position
+	if wounded != null:
+		anchor = wounded.global_position + _dir_to(wounded.global_position) * 0.0
+		var away: Vector3 = _flat(wounded.global_position - _target.global_position).normalized()
+		anchor = wounded.global_position + away * 5.0
+	var to_anchor: Vector3 = _flat(anchor - global_position)
+	if dist < medic_ring_radius * 0.85 and _ready_cd("cauterize"):
+		_begin_attack("cauterize")
+		return
+	if dist < 10.0:
+		_move(-to_t, spd * 1.15, delta)
+	elif wounded != null and to_anchor.length() > 2.0:
+		_move(to_anchor.normalized(), spd, delta)
+	elif dist > 15.0:
+		_move(to_t, spd * 0.8, delta)
+	else:
+		_halt(delta)
+
+func _find_wounded_ally() -> FoundryEnemy:
+	var best: FoundryEnemy = null
+	var best_ratio: float = 0.92
+	for n: Node in get_parent().get_children():
+		var e: FoundryEnemy = n as FoundryEnemy
+		if e == null or e == self or e.ai == AI.DEAD or e.kind == Kind.WEAVER:
+			continue
+		var ratio: float = e.health / maxf(1.0, e.max_health)
+		if ratio < best_ratio and e.global_position.distance_to(global_position) <= medic_tether_range:
+			best_ratio = ratio
+			best = e
+	return best
+
+func _set_tether(ally: FoundryEnemy) -> void:
+	if ally == _tether_ally:
+		return
+	_tether_ally = ally
+	var nm: String = String(ally.name) if ally != null else ""
+	if multiplayer.has_multiplayer_peer():
+		_tether_rpc.rpc(nm)
+	else:
+		_tether_rpc(nm)
+
+func _tick_medic_tether(delta: float) -> void:
+	if ai == AI.DEAD or ai == AI.STAGGERED or ai == AI.TELEGRAPH or ai == AI.ATTACK:
+		return
+	var ally: FoundryEnemy = _tether_ally
+	if ally == null or not is_instance_valid(ally) or ally.ai == AI.DEAD or ally.health >= ally.max_health - 0.5 or ally.global_position.distance_to(global_position) > medic_tether_range + 3.0:
+		ally = _find_wounded_ally()
+		_set_tether(ally)
+	if ally == null:
+		return
+	ally.health = minf(ally.max_health, ally.health + ally.max_health * medic_heal_per_sec * delta)
+	_heal_push_accum += delta
+	if _heal_push_accum >= 0.25:
+		_heal_push_accum = 0.0
+		ally._broadcast_status()
+
+func _update_phase() -> void:
+	var ratio: float = health / maxf(1.0, max_health)
+	var np: int = 1
+	if ratio < weaver_phase3_hp:
+		np = 3
+	elif ratio < weaver_phase2_hp:
+		np = 2
+	if np != phase and ai != AI.DEAD:
+		phase = np
+		_emit_popup(global_position + Vector3(0.0, 4.0, 0.0), "PHASE %d" % phase, Color(1.0, 0.55, 0.2))
+		_summon_adds(2 if phase == 2 else 3)
+
+func _summon_adds(count: int) -> void:
+	var sp: Node = get_tree().get_first_node_in_group("arena_spawner")
+	if sp != null and sp.has_method("spawn_adds"):
+		sp.call("spawn_adds", Kind.SAPPER, count, global_position)
+
+func _weaver_choose(dist: float) -> void:
+	var speed_scale: float = 1.0 - 0.18 * float(phase - 1)
+	if dist < 6.0 and _ready_cd("lunge"):
+		_begin_attack("lunge")
+	elif _ready_cd("flame") and dist < weaver_flame_range:
+		_begin_attack("flame")
+	elif _ready_cd("web") and dist > 5.0:
+		_begin_attack("web")
+	elif phase >= 2 and _summon_cd <= 0.0 and randf() < 0.01:
+		_summon_cd = 24.0 * speed_scale
+		_summon_adds(2)
+
+# ---- attack state machine -------------------------------------------------------------------
+
+func _begin_attack(name_: String) -> void:
+	var def: Dictionary = ATTACKS[name_]
+	_attack = name_
+	ai = AI.TELEGRAPH
+	_state_t = 0.0
+	_impact_done = false
+	_hit_peers.clear()
+	_current_clip = ""
+	_net_clip(str(def["tele"]))
+	var col: Color = Color(1.0, 0.5, 0.15)
+	if _target != null:
+		_locked_pos = _target.global_position
+		_locked_dir = _dir_to(_locked_pos)
+	else:
+		_locked_pos = global_position + _fwd() * 6.0
+		_locked_dir = _fwd()
+	match name_:
+		"lob":
+			_locked_pos = _predict_target(lob_flight_time)
+			_emit_indicator(0, _locked_pos, 0.0, slick_radius, 0.0, float(def["tele_t"]), Color(1.0, 0.6, 0.1))
+		"dive":
+			col = Color(1.0, 0.25, 0.1)
+			_emit_indicator(0, _locked_pos, 0.0, sapper_blast_radius, 0.0, float(def["tele_t"]) + 0.4, Color(1.0, 0.2, 0.1))
+		"cauterize":
+			col = Color(1.0, 0.8, 0.3)
+			_emit_indicator(0, global_position, 0.0, medic_ring_radius, 0.0, float(def["tele_t"]), Color(1.0, 0.8, 0.3))
+		"quake":
+			_emit_indicator(1, global_position, rotation.y, brute_quake_length, brute_quake_width, float(def["tele_t"]), Color(1.0, 0.4, 0.15))
+		"flame":
+			col = Color(1.0, 0.35, 0.1)
+		"lunge":
+			col = Color(0.9, 0.3, 1.0)
+	if multiplayer.has_multiplayer_peer():
+		_tele_light_rpc.rpc(true, col)
+	else:
+		_tele_light_rpc(true, col)
+
+func _emit_indicator(shape: int, pos: Vector3, yaw: float, a: float, b: float, dur: float, col: Color) -> void:
+	if multiplayer.has_multiplayer_peer():
+		_indicator_rpc.rpc(shape, pos, yaw, a, b, dur, col)
+	else:
+		_indicator_rpc(shape, pos, yaw, a, b, dur, col)
+
+func _predict_target(lead: float) -> Vector3:
+	if _target == null:
+		return global_position + _fwd() * 8.0
+	var v: Vector3 = Vector3.ZERO
+	if _target is CharacterBody3D:
+		v = (_target as CharacterBody3D).velocity
+	var p: Vector3 = _target.global_position + Vector3(v.x, 0.0, v.z) * lead
+	p.y = global_position.y
+	return p
+
+func _tick_telegraph(delta: float) -> void:
+	var def: Dictionary = ATTACKS[_attack]
+	# Track the target only for the first half of the wind-up, then commit (so dodging is learnable)
+	var tele_t: float = float(def["tele_t"])
+	if _target != null and _state_t < tele_t * 0.6 and _attack != "lob":
+		_face(_dir_to(_target.global_position), delta, 9.0)
+		if _attack == "dive":
+			_locked_pos = _target.global_position
+	if _attack == "lunge" or _attack == "web" or _attack == "bolt":
+		_locked_dir = _dir_to(_target.global_position) if (_target != null and _state_t < tele_t * 0.6) else _locked_dir
+	_halt(delta)
+	if _state_t >= tele_t:
+		ai = AI.ATTACK
+		_state_t = 0.0
+		_quake_front = 0.0
+		_net_clip(str(def["atk"]))
+		if _attack == "flame":
+			_flame_start()
+
+func _flame_start() -> void:
+	_flame_hit_cd.clear()
+	if multiplayer.has_multiplayer_peer():
+		_flame_rpc.rpc(true)
+	else:
+		_flame_rpc(true)
+
+func _tick_attack(delta: float) -> void:
+	var def: Dictionary = ATTACKS[_attack]
+	var dur: float = float(def["dur"])
+	var impact: float = float(def["impact"])
+	if _attack == "dive":
+		_tick_dive(delta)
+	elif _attack == "lunge":
+		if _state_t < 0.4:
+			velocity.x = _locked_dir.x * weaver_lunge_speed
+			velocity.z = _locked_dir.z * weaver_lunge_speed
+		else:
+			_halt(delta)
+		_lunge_hit_check()
+	elif _attack == "quake":
+		_halt(delta)
+		if _impact_done:
+			_tick_quake(delta)
+	elif _attack == "flame":
+		_tick_flame(delta)
+	else:
+		_halt(delta)
+	if not _impact_done and _state_t >= impact and _attack != "dive" and _attack != "lunge" and _attack != "flame":
+		_impact_done = true
+		_do_impact()
+	if _attack == "dive" and not _impact_done and _state_t >= impact:
+		_impact_done = true
+		_do_impact()
+		return
+	if _state_t >= dur:
+		_end_attack()
+
+func _end_attack() -> void:
+	var def: Dictionary = ATTACKS[_attack]
+	var cd: float = float(def["cd"])
+	if kind == Kind.WEAVER:
+		cd *= (1.0 - 0.18 * float(phase - 1))
+	_cd[_attack] = cd * randf_range(0.9, 1.15)
+	if _attack == "flame":
+		if multiplayer.has_multiplayer_peer():
+			_flame_rpc.rpc(false)
+		else:
+			_flame_rpc(false)
+	_attack = ""
+	ai = AI.RECOVER
+	_state_t = 0.0
+	_current_clip = ""
+	if multiplayer.has_multiplayer_peer():
+		_tele_light_rpc.rpc(false, Color.WHITE)
+	else:
+		_tele_light_rpc(false, Color.WHITE)
+
+func _hurt(p: Node3D, dmg: float, as_projectile: bool) -> String:
+	return str(p.call("receive_hit", dmg * dmg_mult, self, global_position, as_projectile))
+
+func _grounded(p: Node3D) -> bool:
+	return p.global_position.y - global_position.y < 0.85
+
+func _next_orb_name() -> String:
+	_orb_seq += 1
+	return "%s_orb_%d" % [String(name), _orb_seq]
+
+func _fire_orb(from: Vector3, dir: Vector3, speed: float, dmg: float, col: Color) -> void:
+	var nm: String = _next_orb_name()
+	if multiplayer.has_multiplayer_peer():
+		_spawn_orb_rpc.rpc(nm, from, dir.normalized() * speed, dmg * dmg_mult, col)
+	else:
+		_spawn_orb_rpc(nm, from, dir.normalized() * speed, dmg * dmg_mult, col)
+
+func _muzzle() -> Vector3:
+	return global_position + Vector3(0.0, BODY_HEIGHT[kind] * 0.65, 0.0) + _fwd() * 0.6
+
+func _aim_at_target() -> Vector3:
+	var tp: Vector3 = (_target.global_position if _target != null else _locked_pos) + Vector3(0.0, 1.1, 0.0)
+	return (tp - _muzzle()).normalized()
+
+func _do_impact() -> void:
+	match _attack:
+		"bolt":
+			_fire_orb(_muzzle(), _aim_at_target(), archer_bolt_speed, archer_bolt_damage, Color(1.0, 0.78, 0.28))
+		"lob":
+			if multiplayer.has_multiplayer_peer():
+				_spawn_slick_rpc.rpc(_locked_pos, lob_flight_time)
+			else:
+				_spawn_slick_rpc(_locked_pos, lob_flight_time)
+		"dive":
+			_sapper_explode()
+		"cauterize":
+			_emit_blast(global_position, medic_ring_radius, Color(1.0, 0.8, 0.3))
+			for p: Node3D in _players():
+				if _flat(p.global_position - global_position).length() <= medic_ring_radius and _grounded(p):
+					_hurt(p, medic_ring_damage, true)
+		"quake":
+			_quake_front = 0.0
+			_emit_indicator(1, global_position, rotation.y, brute_quake_length, brute_quake_width, 0.3, Color(1.0, 0.85, 0.3))
+		"backhand":
+			var f: Vector3 = _fwd()
+			for p: Node3D in _players():
+				var rel: Vector3 = _flat(p.global_position - global_position)
+				if rel.length() <= brute_backhand_reach and rel.normalized().dot(f) > 0.15:
+					_hurt(p, brute_backhand_damage, false)
+		"web":
+			var count: int = 3 if phase < 2 else 5
+			var base: Vector3 = _aim_at_target()
+			var spread: float = deg_to_rad(11.0)
+			for i: int in range(count):
+				var off: float = (float(i) - float(count - 1) * 0.5) * spread
+				_fire_orb(_muzzle(), base.rotated(Vector3.UP, off), weaver_web_speed, weaver_web_damage, Color(0.82, 0.9, 1.0))
+
+func _emit_blast(pos: Vector3, radius: float, col: Color) -> void:
+	if multiplayer.has_multiplayer_peer():
+		_blast_fx_rpc.rpc(pos, radius, col)
+	else:
+		_blast_fx_rpc(pos, radius, col)
+
+func _tick_dive(delta: float) -> void:
+	if _state_t < 0.05 and is_on_floor():
+		var to_lock: Vector3 = _flat(_locked_pos - global_position)
+		var t: float = maxf(0.1, float(ATTACKS["dive"]["impact"]))
+		velocity.x = to_lock.x / t
+		velocity.z = to_lock.z / t
+		velocity.y = 5.0
+	_face(_dir_to(_locked_pos), delta, 14.0)
+
+func _sapper_explode() -> void:
+	var pos: Vector3 = global_position
+	_emit_blast(pos, sapper_blast_radius, Color(1.0, 0.42, 0.1))
+	for p: Node3D in _players():
+		if p.global_position.distance_to(pos) <= sapper_blast_radius:
+			_hurt(p, sapper_blast_damage, true)
+	# Detonation consumes the Sapper (no kill credit)
+	ai = AI.DEAD
+	_dead_t = 2.4
+	health = 0.0
+	_attack = ""
+	_net_clip("death")
+	if multiplayer.has_multiplayer_peer():
+		_tele_light_rpc.rpc(false, Color.WHITE)
+	_broadcast_status()
+
+func _tick_quake(delta: float) -> void:
+	_quake_front += brute_quake_speed * delta
+	var f: Vector3 = _fwd()
+	var right: Vector3 = f.cross(Vector3.UP)
+	for p: Node3D in _players():
+		var pid: int = p.get_multiplayer_authority()
+		if _hit_peers.has(pid):
+			continue
+		var rel: Vector3 = _flat(p.global_position - global_position)
+		var along: float = rel.dot(f)
+		var lat: float = absf(rel.dot(right))
+		if along > 0.3 and along <= minf(_quake_front, brute_quake_length) and lat <= brute_quake_width * 0.5 and _grounded(p):
+			_hit_peers[pid] = true
+			_hurt(p, brute_quake_damage, true)
+
+func _lunge_hit_check() -> void:
+	if _state_t < 0.08 or _state_t > 0.5:
+		return
+	for p: Node3D in _players():
+		var pid: int = p.get_multiplayer_authority()
+		if _hit_peers.has(pid):
+			continue
+		if _flat(p.global_position - global_position).length() <= BODY_RADIUS[kind] + 1.9:
+			_hit_peers[pid] = true
+			_hurt(p, weaver_lunge_damage, false)
+
+func _tick_flame(delta: float) -> void:
+	# The boss sweeps its whole body left -> right while the flame beam burns the line in front of it
+	_halt(delta)
+	var sweep_t: float = clampf((_state_t - 0.2) / 1.1, 0.0, 1.0)
+	var base_yaw: float = atan2(-_locked_dir.x, -_locked_dir.z)
+	var arc: float = deg_to_rad(95.0 if phase < 3 else 130.0)
+	rotation.y = base_yaw + lerpf(arc * 0.5, -arc * 0.5, sweep_t)
+	if _state_t < 0.2 or _state_t > 1.35:
+		return
+	for k: Variant in _flame_hit_cd.keys():
+		_flame_hit_cd[k] = maxf(0.0, float(_flame_hit_cd[k]) - delta)
+	var f: Vector3 = _fwd()
+	var right: Vector3 = f.cross(Vector3.UP)
+	for p: Node3D in _players():
+		var pid: int = p.get_multiplayer_authority()
+		if float(_flame_hit_cd.get(pid, 0.0)) > 0.0:
+			continue
+		var rel: Vector3 = _flat(p.global_position - global_position)
+		var along: float = rel.dot(f)
+		if along > 0.3 and along <= weaver_flame_range and absf(rel.dot(right)) <= 0.9 + along * 0.06 and p.global_position.y - global_position.y < 1.1:
+			_flame_hit_cd[pid] = 0.45
+			_hurt(p, weaver_flame_damage, true)
