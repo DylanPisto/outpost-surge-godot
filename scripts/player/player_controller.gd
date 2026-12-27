@@ -60,7 +60,8 @@ enum State { NORMAL, SLIDING, MANTLING }
 
 @onready var collision_shape: CollisionShape3D = $CollisionShape3D
 @onready var head: Node3D = $Head
-@onready var camera: Camera3D = $Head/Camera3D
+@onready var camera_arm: SpringArm3D = $Head/CameraArm
+@onready var camera: Camera3D = $Head/CameraArm/Camera3D
 @onready var visor_mesh: MeshInstance3D = $Head/Visor
 @onready var body_mesh: MeshInstance3D = $BodyMesh
 @onready var waist_ray: RayCast3D = $WaistRay
@@ -79,7 +80,7 @@ var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 2
 var stamina_bars: float = 3.0
 var _stamina_delay_timer: float = 0.0
 var _stamina_fail_flash: float = 0.0
-var _head_pitch: float = 0.0
+var _head_pitch: float = -0.10
 var _mantle_tween: Tween = null
 var _mantle_vault_dip: float = 0.0
 var _dash_timer: float = 0.0
@@ -104,11 +105,12 @@ func _ready() -> void:
 	floor_max_angle = deg_to_rad(50.0)
 	floor_snap_length = 0.45
 	stamina_bars = max_stamina_bars
+	camera_arm.add_excluded_object(get_rid())
+	visor_mesh.visible = true
 
 	if not is_multiplayer_authority():
 		camera.current = false
 		hud.visible = false
-		visor_mesh.visible = true
 		waist_ray.enabled = false
 		wall_ray.enabled = false
 		ledge_ray.enabled = false
@@ -116,8 +118,8 @@ func _ready() -> void:
 
 	camera.current = true
 	camera.fov = base_fov
+	head.rotation.x = _head_pitch
 	hud.visible = true
-	visor_mesh.visible = false
 	waist_ray.enabled = true
 	wall_ray.enabled = true
 	ledge_ray.enabled = true
@@ -126,6 +128,15 @@ func _ready() -> void:
 	if DisplayServer.get_name() != "headless":
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	_update_hud()
+
+func _process(delta: float) -> void:
+	# Smooth third-person visual pose on local & remote players from synced state
+	var target_scale_y: float = 0.62 if state == State.SLIDING else 1.0
+	var target_tilt_x: float = 0.48 if state == State.SLIDING else (-0.22 if state == State.MANTLING else 0.0)
+	var target_body_y: float = 0.56 if state == State.SLIDING else 0.90
+	body_mesh.scale.y = lerpf(body_mesh.scale.y, target_scale_y, minf(1.0, delta * 14.0))
+	body_mesh.position.y = lerpf(body_mesh.position.y, target_body_y, minf(1.0, delta * 14.0))
+	body_mesh.rotation.x = lerpf(body_mesh.rotation.x, target_tilt_x, minf(1.0, delta * 14.0))
 
 func _tint_local_body() -> void:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
@@ -525,10 +536,11 @@ func _update_camera_feel(delta: float) -> void:
 		target_roll = clampf(-lat_speed * 0.0035, -0.04, 0.04)
 	head.rotation.z = lerpf(head.rotation.z, target_roll, minf(1.0, delta * 12.0))
 
-	# Speed-reactive FOV punch on Dash & Slide
+	# Speed-reactive FOV punch & third-person shoulder pull-back on Dash & Slide
 	var speed_ratio: float = clampf((horiz_vel.length() - walk_speed) / maxf(1.0, dash_speed - walk_speed), 0.0, 1.0)
 	var target_fov: float = lerpf(base_fov, fast_fov, speed_ratio)
 	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 10.0))
+	camera_arm.spring_length = lerpf(camera_arm.spring_length, lerpf(3.6, 4.25, speed_ratio), minf(1.0, delta * 8.0))
 
 func _update_hud() -> void:
 	var state_text: String = "NORMAL"
