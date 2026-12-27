@@ -16,6 +16,8 @@ extends CharacterBody3D
 var health: float = 250.0
 var stagger_timer: float = 0.0
 var corruption_time_left: float = 0.0
+var poison_total_dps: float = 0.0
+var blind_time_left: float = 0.0
 var aggro_table: Dictionary = {} # int peer_id -> float threat
 var top_threat_peer: int = 0
 
@@ -28,6 +30,8 @@ var _was_crit: bool = false
 var _pos_sync_accum: float = 0.0
 var _carry_override_timer: float = 0.0
 var _carry_vel: Vector3 = Vector3.ZERO
+var _poison_stacks: Array[Dictionary] = []
+var _poison_tick_accum: float = 0.0
 
 var _torso_mat: StandardMaterial3D
 var _head_mat: StandardMaterial3D
@@ -38,6 +42,8 @@ var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 
 func _ready() -> void:
 	add_to_group("dummy")
 	add_to_group("enemy")
+	collision_layer = 4
+	collision_mask = 1 | 2 | 4 | 8
 	_origin_pos = position
 	health = max_health
 	_build_capsule()
@@ -109,6 +115,33 @@ func apply_corruption(duration: float = -1.0) -> void:
 	corruption_time_left = maxf(corruption_time_left, dur)
 	_broadcast_status()
 	_emit_popup(global_position + Vector3(0.0, 2.6, 0.0), "CORRUPTED (+25%)", Color(0.76, 0.34, 1.0))
+
+func apply_poison_dot(dps: float, duration: float, attacker_peer: int = 0) -> void:
+	if not _is_authority_host() or dps <= 0.0 or duration <= 0.0:
+		return
+	_poison_stacks.append({"dps": dps, "left": duration, "peer": attacker_peer})
+	_time_since_hit = 0.0
+	_recompute_poison_dps()
+	_broadcast_status()
+	_emit_popup(global_position + Vector3(0.0, 2.35, 0.0), "POISON +%.0f/s" % dps, Color(0.32, 0.94, 0.42))
+
+func apply_blind(duration: float) -> void:
+	if not _is_authority_host() or duration <= 0.0:
+		return
+	var was_blind: bool = blind_time_left > 0.05
+	blind_time_left = maxf(blind_time_left, duration)
+	if not was_blind:
+		_broadcast_status()
+		_emit_popup(global_position + Vector3(0.0, 2.8, 0.0), "BLINDED!", Color(0.62, 0.68, 0.78))
+
+func is_blinded() -> bool:
+	return blind_time_left > 0.0
+
+func _recompute_poison_dps() -> void:
+	var sum_dps: float = 0.0
+	for entry: Dictionary in _poison_stacks:
+		sum_dps += float(entry.get("dps", 0.0))
+	poison_total_dps = sum_dps
 
 func add_threat(peer_id: int, amount: float) -> void:
 	if not _is_authority_host() or peer_id <= 0 or amount <= 0.0:
@@ -185,6 +218,10 @@ func _physics_process(delta: float) -> void:
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(0.0, _flash_timer - delta)
 		_torso_mat.albedo_color = Color(1.0, 0.55, 0.22) if _was_crit else Color(0.95, 0.96, 0.98)
+	elif poison_total_dps > 0.0:
+		_torso_mat.albedo_color = Color(0.28, 0.78, 0.36)
+	elif blind_time_left > 0.0:
+		_torso_mat.albedo_color = Color(0.32, 0.35, 0.42)
 	elif corruption_time_left > 0.0:
 		_torso_mat.albedo_color = Color(0.56, 0.26, 0.78)
 	elif stagger_timer > 0.0:
@@ -204,6 +241,35 @@ func _physics_process(delta: float) -> void:
 		if corruption_time_left <= 0.0:
 			status_dirty = true
 
+	if blind_time_left > 0.0:
+		blind_time_left = maxf(0.0, blind_time_left - delta)
+		if blind_time_left <= 0.0:
+			status_dirty = true
+
+	if not _poison_stacks.is_empty():
+		for i: int in range(_poison_stacks.size() - 1, -1, -1):
+			var st: Dictionary = _poison_stacks[i]
+			var left: float = float(st.get("left", 0.0)) - delta
+			if left <= 0.0:
+				_poison_stacks.remove_at(i)
+				status_dirty = true
+			else:
+				st["left"] = left
+		_recompute_poison_dps()
+		_poison_tick_accum += delta
+		if _poison_tick_accum >= 0.25 and poison_total_dps > 0.0 and health > 0.01:
+			var tick_dmg: float = poison_total_dps * _poison_tick_accum
+			if corruption_time_left > 0.0:
+				tick_dmg *= corruption_damage_mult
+			_poison_tick_accum = 0.0
+			health = maxf(0.0, health - tick_dmg)
+			_time_since_hit = 0.0
+			if health <= 0.01:
+				_time_since_depleted = 0.0
+			status_dirty = true
+	else:
+		_poison_tick_accum = 0.0
+
 	if health <= 0.01:
 		_time_since_depleted += delta
 		if _time_since_depleted >= reset_after_seconds:
@@ -212,6 +278,9 @@ func _physics_process(delta: float) -> void:
 			velocity = Vector3.ZERO
 			corruption_time_left = 0.0
 			stagger_timer = 0.0
+			blind_time_left = 0.0
+			_poison_stacks.clear()
+			poison_total_dps = 0.0
 			_carry_override_timer = 0.0
 			reset_aggro()
 			status_dirty = true
@@ -236,6 +305,10 @@ func _physics_process(delta: float) -> void:
 		_carry_override_timer = maxf(0.0, _carry_override_timer - delta)
 		velocity.x = _carry_vel.x
 		velocity.z = _carry_vel.z
+	elif blind_time_left > 0.0 and stagger_timer <= 0.0 and health > 0.01:
+		var ang_b: float = Time.get_ticks_msec() * 0.006 + float(get_instance_id() % 17)
+		velocity.x = cos(ang_b) * 1.4
+		velocity.z = sin(ang_b) * 1.4
 	elif patrol_amplitude > 0.1 and patrol_speed > 0.1 and stagger_timer <= 0.0 and health > 0.01:
 		var ang: float = patrol_speed / patrol_amplitude
 		_patrol_phase += ang * delta
@@ -259,15 +332,17 @@ func _physics_process(delta: float) -> void:
 
 func _broadcast_status() -> void:
 	if multiplayer.has_multiplayer_peer():
-		_sync_status_rpc.rpc(health, stagger_timer, corruption_time_left, top_threat_peer, _flash_timer > 0.0, _was_crit)
+		_sync_status_rpc.rpc(health, stagger_timer, corruption_time_left, poison_total_dps, blind_time_left, top_threat_peer, _flash_timer > 0.0, _was_crit)
 	else:
 		_update_label()
 
 @rpc("authority", "call_local", "reliable")
-func _sync_status_rpc(new_hp: float, new_stagger: float, new_corruption: float, new_top_peer: int, hit_flash: bool, crit_flash: bool) -> void:
+func _sync_status_rpc(new_hp: float, new_stagger: float, new_corruption: float, new_poison_dps: float, new_blind: float, new_top_peer: int, hit_flash: bool, crit_flash: bool) -> void:
 	health = new_hp
 	stagger_timer = new_stagger
 	corruption_time_left = new_corruption
+	poison_total_dps = new_poison_dps
+	blind_time_left = new_blind
 	top_threat_peer = new_top_peer
 	if hit_flash:
 		_flash_timer = 0.10
@@ -290,12 +365,20 @@ func _update_label() -> void:
 		tags += " [STAGGER]"
 	if corruption_time_left > 0.0:
 		tags += " [CORRUPT %.1fs]" % corruption_time_left
+	if poison_total_dps > 0.0:
+		tags += " [POISON %.0f/s]" % poison_total_dps
+	if blind_time_left > 0.0:
+		tags += " [BLIND %.1fs]" % blind_time_left
 	if top_threat_peer > 0:
 		tags += " [AGGRO P#%d]" % top_threat_peer
 	_hp_label.text = "%s\n%d / %d%s" % [dummy_name, roundi(health), roundi(max_health), tags]
-	if corruption_time_left > 0.0:
+	if poison_total_dps > 0.0:
+		_hp_label.modulate = Color(0.36, 0.96, 0.45)
+	elif corruption_time_left > 0.0:
 		_hp_label.modulate = Color(0.84, 0.50, 1.0)
 	elif stagger_timer > 0.0:
 		_hp_label.modulate = Color(1.0, 0.85, 0.25)
+	elif blind_time_left > 0.0:
+		_hp_label.modulate = Color(0.68, 0.72, 0.80)
 	else:
 		_hp_label.modulate = Color(0.92, 0.96, 1.0)

@@ -60,8 +60,13 @@ properties/11/replication_mode = 2
 properties/12/path = NodePath(".:hero_motion_sample")
 properties/12/spawn = true
 properties/12/replication_mode = 1
+properties/13/path = NodePath(".:smoke_meter")
+properties/13/spawn = true
+properties/13/replication_mode = 2
 
 [node name="Player" type="CharacterBody3D"]
+collision_layer = 2
+collision_mask = 5
 floor_max_angle = 0.872665
 floor_snap_length = 0.45
 script = ExtResource("1_player")
@@ -79,6 +84,8 @@ mesh = SubResource("SphereMesh_exhaust")
 
 [node name="BulldozerHitbox" type="Area3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, -1.25)
+collision_layer = 0
+collision_mask = 4
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="BulldozerHitbox"]
 shape = SubResource("BoxShape3D_bulldozer")
@@ -322,6 +329,19 @@ visible = false
 layout_mode = 2
 text = "KINETIC AGGRO: 0 / 10 (+0% SPD)"
 
+[node name="SmokeLabel" type="Label" parent="PlayerHud/BottomLeft/VBox"]
+visible = false
+layout_mode = 2
+text = "SMOKE FLIGHT: 3.0 / 3.0s"
+
+[node name="SmokeBar" type="ProgressBar" parent="PlayerHud/BottomLeft/VBox"]
+visible = false
+custom_minimum_size = Vector2(0, 10)
+layout_mode = 2
+max_value = 3.0
+value = 3.0
+show_percentage = false
+
 [node name="MeleeLabel" type="Label" parent="PlayerHud/BottomLeft/VBox"]
 layout_mode = 2
 text = "[X/MMB] MELEE: READY"
@@ -340,7 +360,7 @@ show_percentage = false
 
 [node name="AbilityRow" type="HBoxContainer" parent="PlayerHud/BottomLeft/VBox"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 10
 
 [node name="Ab1Label" type="Label" parent="PlayerHud/BottomLeft/VBox/AbilityRow"]
 layout_mode = 2
@@ -349,6 +369,10 @@ text = "[Q] AB1"
 [node name="Ab2Label" type="Label" parent="PlayerHud/BottomLeft/VBox/AbilityRow"]
 layout_mode = 2
 text = "[F] AB2"
+
+[node name="Ab3Label" type="Label" parent="PlayerHud/BottomLeft/VBox/AbilityRow"]
+layout_mode = 2
+text = "[E] AB3"
 
 [node name="UltLabel" type="Label" parent="PlayerHud/BottomLeft/VBox/AbilityRow"]
 layout_mode = 2
@@ -385,5 +409,5 @@ horizontal_alignment = 2
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "WASD Move | SHIFT Dash | SPACE Jump/Wall/Mantle | CTRL/C Slide
-LMB Fire | R Reload | X/MMB Melee | RMB Defense | Q / F / V Abilities"
+LMB Fire | R Reload | X/MMB Melee | RMB Defense | Q / F / E / V Abilities"
 horizontal_alignment = 2

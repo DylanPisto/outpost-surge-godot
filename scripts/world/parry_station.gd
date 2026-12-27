@@ -29,6 +29,7 @@ func _ready() -> void:
 	pad_mesh.material = _pad_mat
 	charge_orb.visible = false
 
+	pad_area.collision_mask = 3
 	pad_area.body_entered.connect(_on_pad_entered)
 	pad_area.body_exited.connect(_on_pad_exited)
 
@@ -73,6 +74,8 @@ func _fire_orb() -> void:
 	var origin: Vector3 = charge_orb.global_position
 	var target: Vector3 = target_player.global_position + Vector3(0.0, 1.05, 0.0)
 	var dir: Vector3 = (target - origin).normalized()
+	if _emitter_target != null and is_instance_valid(_emitter_target) and _emitter_target.has_method("is_blinded") and bool(_emitter_target.call("is_blinded")):
+		dir = dir.rotated(Vector3.UP, randf_range(-0.62, 0.62)).rotated(Vector3.RIGHT, randf_range(-0.35, 0.35)).normalized()
 	_orb_seq += 1
 	var orb_name: String = "Orb_%d" % _orb_seq
 	var spawn_pos: Vector3 = origin + dir * 0.6

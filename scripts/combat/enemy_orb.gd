@@ -56,6 +56,7 @@ func _physics_process(delta: float) -> void:
 		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(prev, next)
 		q.collide_with_areas = true
 		q.collide_with_bodies = true
+		q.collision_mask = (1 | 4) if is_deflected else (1 | 2 | 8)
 		if owner_node != null and is_instance_valid(owner_node) and owner_node is CollisionObject3D:
 			var col_owner: CollisionObject3D = owner_node as CollisionObject3D
 			q.exclude = [col_owner.get_rid()]
@@ -95,6 +96,8 @@ func _physics_process(delta: float) -> void:
 						_despawn(hit_pos, orb_color, 0.25, 1.3, 0.20)
 						return
 				elif col != null and col is Node and not (col as Node).is_in_group("dummy"):
+					if col.has_method("take_damage"):
+						col.call("take_damage", damage, velocity.normalized(), false, 0.0, hit_pos, 0)
 					_despawn(hit_pos, orb_color, 0.20, 1.0, 0.16)
 					return
 
