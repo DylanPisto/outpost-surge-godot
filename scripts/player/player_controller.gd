@@ -273,6 +273,12 @@ var overshield_max_display: float = 100.0
 var is_shield_slamming: bool = false
 var is_bulldozer_charging: bool = false
 
+# Procedural dungeon run boons (reset cleanly on run end / gym reset)
+var run_dmg_mult: float = 1.0
+var run_speed_mult: float = 1.0
+var run_bonus_hp: float = 0.0
+var run_bonus_stamina: float = 0.0
+
 var _kinetic_hold_left: float = 0.0
 var _kinetic_decay_left: float = 0.0
 var _bulldozer_left: float = 0.0
@@ -493,7 +499,7 @@ func _setup_deadlock_stamina_styles() -> void:
 func select_hero(new_id: int) -> void:
 	hero_id = clampi(new_id, 0, HeroRoster.HEROES.size() - 1)
 	hero = HeroRoster.get_hero(hero_id)
-	max_hp = float(hero["hp"])
+	max_hp = float(hero["hp"]) + run_bonus_hp
 	hp = max_hp
 	max_ammo = int(hero["mag"])
 	ammo = max_ammo
@@ -814,6 +820,85 @@ func apply_percent_heal(pct: float, _healer_peer: int = 0) -> void:
 	elif multiplayer.has_multiplayer_peer() and get_multiplayer_authority() in multiplayer.get_peers():
 		_client_callout_rpc.rpc_id(get_multiplayer_authority(), msg)
 	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.24, 0.96, 0.52), 0.25, 1.6, 0.24)
+
+## Procedural dungeon Surge Boon application (server-authoritative, synced to owning peer).
+func apply_run_boon(kind: String, label_msg: String) -> void:
+	if not _is_server_or_solo():
+		return
+	if multiplayer.has_multiplayer_peer():
+		_client_apply_run_boon_rpc.rpc(kind, label_msg)
+	else:
+		_client_apply_run_boon_rpc(kind, label_msg)
+
+@rpc("any_peer", "call_local", "reliable")
+func _client_apply_run_boon_rpc(kind: String, label_msg: String) -> void:
+	var sender: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 0
+	if sender != 0 and sender != 1:
+		return
+	match kind:
+		"damage":
+			run_dmg_mult += 0.20
+		"speed_stamina":
+			run_speed_mult += 0.12
+			run_bonus_stamina += 1.0
+			max_stamina_bars = 3.0 + run_bonus_stamina
+			stamina_bars = max_stamina_bars
+		"plating":
+			run_bonus_hp += 40.0
+			max_hp = float(hero.get("hp", 105.0)) + run_bonus_hp
+			hp = minf(max_hp, hp + 40.0)
+		"coolant":
+			hp = minf(max_hp, hp + max_hp * 0.65)
+			overshield = maxf(overshield, 60.0)
+			overshield_time_left = maxf(overshield_time_left, 35.0)
+			overshield_max_display = maxf(overshield_max_display, overshield)
+		"overcharge":
+			run_dmg_mult += 0.15
+			run_speed_mult += 0.08
+	if is_multiplayer_authority():
+		_trigger_callout("SURGE BOON: " + label_msg)
+	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.1, 0.0), Color(0.16, 0.94, 1.0), 0.32, 2.0, 0.28)
+
+func reset_run_boons() -> void:
+	if multiplayer.has_multiplayer_peer() and _is_server_or_solo():
+		_client_reset_run_boons_rpc.rpc()
+	else:
+		_client_reset_run_boons_rpc()
+
+@rpc("any_peer", "call_local", "reliable")
+func _client_reset_run_boons_rpc() -> void:
+	var sender: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 0
+	if sender != 0 and sender != 1:
+		return
+	run_dmg_mult = 1.0
+	run_speed_mult = 1.0
+	run_bonus_hp = 0.0
+	run_bonus_stamina = 0.0
+	max_stamina_bars = 3.0
+	stamina_bars = minf(stamina_bars, max_stamina_bars)
+	max_hp = float(hero.get("hp", 105.0))
+	hp = minf(hp, max_hp)
+
+func teleport_to_dungeon_point(target_pos: Vector3, face_yaw: float = 0.0) -> void:
+	if not _is_server_or_solo():
+		return
+	if multiplayer.has_multiplayer_peer() and not is_multiplayer_authority():
+		var peer: int = get_multiplayer_authority()
+		if peer in multiplayer.get_peers():
+			_client_teleport_dungeon_rpc.rpc_id(peer, target_pos, face_yaw)
+	_client_teleport_dungeon_rpc(target_pos, face_yaw)
+
+@rpc("any_peer", "call_local", "reliable")
+func _client_teleport_dungeon_rpc(target_pos: Vector3, face_yaw: float) -> void:
+	var sender: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 0
+	if sender != 0 and sender != 1:
+		return
+	global_position = target_pos
+	velocity = Vector3.ZERO
+	state = State.NORMAL
+	_dash_timer = 0.0
+	rotation.y = face_yaw
+	_has_prev_visual_pos = false
 
 func notify_damage_dealt() -> void:
 	time_since_last_damage_dealt = 0.0
@@ -1618,7 +1703,7 @@ func _get_effective_speed_mult() -> float:
 			mult *= bullet_tempest_move_mult
 	elif hero_id == 2 and is_smoke_mode:
 		mult *= 1.0 + smoke_speed_bonus
-	return mult
+	return mult * run_speed_mult
 
 func _tick_local_timers(delta: float) -> void:
 	time_since_last_damage_dealt += delta
@@ -2319,10 +2404,10 @@ func _fire_weapon() -> void:
 		var dps_spd: float = float(hero.get("proj_speed", 55.0))
 		var dps_peer: int = get_multiplayer_authority()
 		if not multiplayer.has_multiplayer_peer():
-			_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]), hero_col, dps_peer, false)
+			_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]) * run_dmg_mult, hero_col, dps_peer, false)
 		else:
 			if not multiplayer.is_server():
-				_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]), hero_col, dps_peer, false)
+				_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]) * run_dmg_mult, hero_col, dps_peer, false)
 			_server_fire_projectile_rpc.rpc_id(1, dps_muzzle, dps_dir, dps_spd, hero_id, false)
 	elif hero_id == 2:
 		_anim_rig.trigger_recoil(false)
@@ -2330,10 +2415,10 @@ func _fire_weapon() -> void:
 		var p_col: Color = Color(0.58, 0.24, 0.94) if venom_active else hero_col
 		var my_peer: int = get_multiplayer_authority()
 		if not multiplayer.has_multiplayer_peer():
-			_spawn_combat_projectile(muzzle, dirs[0], proj_spd, float(hero["dmg"]), p_col, my_peer, venom_active)
+			_spawn_combat_projectile(muzzle, dirs[0], proj_spd, float(hero["dmg"]) * run_dmg_mult, p_col, my_peer, venom_active)
 		else:
 			if not multiplayer.is_server():
-				_spawn_combat_projectile(muzzle, dirs[0], proj_spd, float(hero["dmg"]), p_col, my_peer, venom_active)
+				_spawn_combat_projectile(muzzle, dirs[0], proj_spd, float(hero["dmg"]) * run_dmg_mult, p_col, my_peer, venom_active)
 			_server_fire_projectile_rpc.rpc_id(1, muzzle, dirs[0], proj_spd, hero_id, venom_active)
 	else:
 		_anim_rig.trigger_recoil(false)
@@ -2361,7 +2446,7 @@ func _server_fire_projectile_rpc(muzzle: Vector3, dir: Vector3, p_speed: float, 
 	if sender_id == 0:
 		sender_id = get_multiplayer_authority()
 	var fired_hero: Dictionary = HeroRoster.get_hero(fired_hero_id)
-	var p_dmg: float = float(fired_hero["dmg"])
+	var p_dmg: float = float(fired_hero["dmg"]) * run_dmg_mult
 	var p_col: Color = Color(0.58, 0.24, 0.94) if venom_active else (fired_hero["color"] as Color)
 	_spawn_combat_projectile(muzzle, dir, p_speed, p_dmg, p_col, sender_id, venom_active)
 	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
@@ -2394,7 +2479,7 @@ func _server_fire_weapon_rpc(muzzle: Vector3, dirs: PackedVector3Array, fired_he
 	if sender_id == 0:
 		sender_id = get_multiplayer_authority()
 	var fired_hero: Dictionary = HeroRoster.get_hero(fired_hero_id)
-	var dmg: float = float(fired_hero["dmg"])
+	var dmg: float = float(fired_hero["dmg"]) * run_dmg_mult
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var any_hit: bool = false
 	var any_crit: bool = false

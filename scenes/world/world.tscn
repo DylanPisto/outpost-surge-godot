@@ -1,4 +1,4 @@
-[gd_scene load_steps=26 format=3 uid="uid://c6worldgreybox01"]
+[gd_scene load_steps=27 format=3 uid="uid://c6worldgreybox01"]
 
 [ext_resource type="Script" path="res://scripts/world/world.gd" id="1_world"]
 [ext_resource type="Script" path="res://scripts/network/network_manager.gd" id="2_netmgr"]
@@ -8,6 +8,7 @@
 [ext_resource type="PackedScene" path="res://scenes/world/enemy_lineup.tscn" id="6_enemy_lineup"]
 [ext_resource type="Script" path="res://scripts/world/arena_spawner.gd" id="99_arena"]
 [ext_resource type="Script" path="res://scripts/world/biome_test_room.gd" id="98_room"]
+[ext_resource type="Script" path="res://scripts/dungeon/foundry_run_manager.gd" id="97_foundry"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_gym"]
 sky_top_color = Color(0.14, 0.2, 0.3, 1)
@@ -474,3 +475,6 @@ biome_index = 1
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 62, 0, 28)
 script = ExtResource("98_room")
 biome_index = 2
+
+[node name="FoundryRunManager" type="Node3D" parent="."]
+script = ExtResource("97_foundry")
