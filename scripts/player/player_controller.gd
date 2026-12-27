@@ -3,6 +3,11 @@ extends CharacterBody3D
 
 enum State { NORMAL, SLIDING, MANTLING }
 
+const ANIM_GROUNDED: int = 1
+const ANIM_CROUCH_HELD: int = 2
+# Key times within each existing jump clip, in hero roster order.
+const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0.46, 0.750), Vector3(0.295, 0.51, 0.750)]
+
 @export_group("Sync State")
 @export var state: int = State.NORMAL
 @export var hero_id: int = 1 # 0=Vanguard (Tank), 1=Phantom (DPS), 2=Aegis (Healer)
@@ -13,6 +18,8 @@ enum State { NORMAL, SLIDING, MANTLING }
 @export var is_smoke_mode: bool = false
 @export var is_wraith_smoke: bool = false
 @export var kinetic_stacks: int = 0
+# Presentation only: measured horizontal speed, vertical speed, and ground/crouch flags.
+@export var hero_motion_sample: Vector3 = Vector3(0.0, 0.0, float(ANIM_GROUNDED))
 
 @export_group("Core Movement")
 @export var walk_speed: float = 7.2
@@ -225,7 +232,9 @@ var _last_callout: String = ""
 var _loaded_hero_id: int = -1
 var _anim_player: AnimationPlayer = null
 var _active_anim: String = ""
-var _prev_vis_pos: Vector3 = Vector3.ZERO
+var _anim_ground_speed: float = 0.0
+var _anim_launch_speed: float = 8.8
+var _anim_prev_vy: float = 0.0
 var _spawn_pos: Vector3 = Vector3(0.0, 0.2, 6.0)
 var _bar_styles_full: Array[StyleBoxFlat] = []
 var _bar_styles_bg: Array[StyleBoxFlat] = []
@@ -354,9 +363,11 @@ func _rebuild_hero_model() -> void:
 	_loaded_hero_id = hero_id
 	_anim_player = null
 	_active_anim = ""
+	_anim_ground_speed = 0.0
 	hero = HeroRoster.get_hero(hero_id)
 	max_hp = float(hero["hp"])
 	for child: Node in visual_root.get_children():
+		visual_root.remove_child(child)
 		child.queue_free()
 
 	var glb_path: String = str(hero["glb"])
@@ -371,7 +382,7 @@ func _rebuild_hero_model() -> void:
 				visual_root.add_child(inst)
 				_anim_player = _find_animation_player(inst)
 				if _anim_player != null:
-					for loop_clip: String in ["walk", "run", "heavy_block"]:
+					for loop_clip: String in ["walk", "run", "slide", "crouch", "crouch_walk", "heavy_block"]:
 						if _anim_player.has_animation(loop_clip):
 							var anim_res: Animation = _anim_player.get_animation(loop_clip)
 							if anim_res != null:
@@ -418,6 +429,9 @@ func _reset_gym_state() -> void:
 	shield_meter = shield_meter_max
 	block_lockout_left = 0.0
 	_reset_tank_state()
+	hero_motion_sample = Vector3(0.0, 0.0, float(ANIM_GROUNDED))
+	_active_anim = ""
+	_anim_ground_speed = 0.0
 	_trigger_callout("GYM RESET")
 
 func apply_bounce_impulse(impulse: Vector3) -> void:
@@ -447,8 +461,10 @@ func _process(delta: float) -> void:
 	if _loaded_hero_id != hero_id:
 		_rebuild_hero_model()
 
-	var target_scale_y: float = 0.65 if state == State.SLIDING else 1.0
-	var target_tilt_x: float = 0.45 if state == State.SLIDING else (-0.22 if state == State.MANTLING else (0.18 if is_bulldozer_charging else 0.0))
+	# Mesh squashing is a fallback for older models only; animated heroes are skinned in place.
+	var fallback_slide: bool = state == State.SLIDING and (_anim_player == null or not _anim_player.has_animation("slide"))
+	var target_scale_y: float = 0.65 if fallback_slide else 1.0
+	var target_tilt_x: float = 0.45 if fallback_slide else (-0.22 if state == State.MANTLING else (0.18 if is_bulldozer_charging else 0.0))
 	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, minf(1.0, delta * 14.0))
 	visual_root.rotation.x = lerpf(visual_root.rotation.x, target_tilt_x, minf(1.0, delta * 14.0))
 	block_barrier.visible = is_blocking or is_bulldozer_charging
@@ -469,38 +485,77 @@ func _process(delta: float) -> void:
 			_exhaust_mat.emission_energy_multiplier = 3.2 if is_enraged else (1.4 + 0.2 * float(kinetic_stacks))
 
 	_update_hero_animation(delta)
-	_prev_vis_pos = global_position
 
 func _update_hero_animation(delta: float) -> void:
 	if _anim_player == null or not is_instance_valid(_anim_player):
 		return
-	var vis_h_speed: float = Vector2(velocity.x, velocity.z).length()
-	var in_air: bool = not is_on_floor() or state == State.MANTLING
-	if not is_multiplayer_authority():
-		var disp: Vector3 = global_position - _prev_vis_pos
-		vis_h_speed = Vector2(disp.x, disp.z).length() / maxf(0.001, delta)
-		in_air = (state == State.MANTLING) or (absf(disp.y) / maxf(0.001, delta) > 1.2)
+	var flags: int = roundi(hero_motion_sample.z)
+	var grounded: bool = (flags & ANIM_GROUNDED) != 0 and state != State.MANTLING
+	var crouch_held: bool = (flags & ANIM_CROUCH_HELD) != 0
+	var vertical_speed: float = hero_motion_sample.y
+	_anim_ground_speed = lerpf(_anim_ground_speed, hero_motion_sample.x, 1.0 - exp(-16.0 * delta))
+	if not grounded and _anim_player.has_animation("jump"):
+		if _active_anim != "jump_air" or vertical_speed > _anim_prev_vy + 1.5:
+			_anim_launch_speed = maxf(jump_velocity, vertical_speed)
+		if _active_anim != "jump_air":
+			_anim_player.speed_scale = 1.0
+			_anim_player.play("jump", 0.0, 0.0)
+			_active_anim = "jump_air"
+		var marks: Vector3 = JUMP_MARKS[clampi(hero_id, 0, JUMP_MARKS.size() - 1)]
+		var fraction: float = lerpf(marks.y, marks.x, clampf(vertical_speed / _anim_launch_speed, 0.0, 1.0))
+		if vertical_speed < 0.0:
+			fraction = lerpf(marks.y, marks.z - 0.012, clampf(-vertical_speed / _anim_launch_speed, 0.0, 1.0))
+		_anim_player.seek(fraction * _anim_player.get_animation("jump").length, true)
+		_anim_prev_vy = vertical_speed
+		return
+	_anim_prev_vy = vertical_speed
+	if grounded and _active_anim == "jump_air" and state == State.NORMAL and not crouch_held and not is_blocking:
+		_anim_player.speed_scale = 1.0
+		_anim_player.play("jump", 0.0, 1.0)
+		var contact: float = JUMP_MARKS[clampi(hero_id, 0, JUMP_MARKS.size() - 1)].z
+		_anim_player.seek(contact * _anim_player.get_animation("jump").length, true)
+		_active_anim = "jump_land"
+		return
+	if _active_anim == "jump_land" and _anim_player.is_playing() and state == State.NORMAL and not crouch_held and not is_blocking:
+		return
 
 	var desired: String = ""
-	if is_blocking and _anim_player.has_animation("heavy_block"):
+	var pace: float = 1.0
+	var hero_speed: float = float(hero.get("speed_mult", 1.0))
+	var jog_speed: float = walk_speed * hero_speed
+	var sprint_ref: float = sprint_speed * hero_speed
+	var run_gate: float = lerpf(jog_speed, sprint_ref, 0.12 if _active_anim == "run" else 0.32)
+	if state == State.SLIDING and _anim_player.has_animation("slide"):
+		desired = "slide"
+	elif is_blocking and _anim_player.has_animation("heavy_block"):
 		desired = "heavy_block"
-	elif in_air and _anim_player.has_animation("jump"):
-		desired = "jump"
-	elif vis_h_speed > 7.8 and _anim_player.has_animation("run"):
+	elif grounded and crouch_held and _anim_player.has_animation("crouch"):
+		var moving_low: bool = _anim_ground_speed > (0.30 if _active_anim == "crouch_walk" else 0.52)
+		desired = "crouch_walk" if moving_low and _anim_player.has_animation("crouch_walk") else "crouch"
+		if desired == "crouch_walk":
+			pace = clampf(_anim_ground_speed / 1.9, 0.60, 1.50)
+	elif _anim_ground_speed > run_gate and _anim_player.has_animation("run"):
 		desired = "run"
-	elif vis_h_speed > 0.45 and _anim_player.has_animation("walk"):
+		pace = clampf(_anim_ground_speed / sprint_ref, 0.78, 1.42)
+	elif _anim_ground_speed > (0.30 if _active_anim == "walk" else 0.45) and _anim_player.has_animation("walk"):
 		desired = "walk"
+		pace = clampf(_anim_ground_speed / jog_speed, 0.52, 1.25)
 
 	if desired.is_empty():
 		if _active_anim != "idle":
 			_active_anim = "idle"
+			_anim_player.speed_scale = 1.0
 			if _anim_player.has_animation("walk"):
-				_anim_player.play("walk")
+				_anim_player.play("walk", 0.0)
 				_anim_player.seek(0.0, true)
 				_anim_player.pause()
-	elif _active_anim != desired or not _anim_player.is_playing():
+		return
+	if _active_anim != desired or not _anim_player.is_playing():
 		_active_anim = desired
-		_anim_player.play(desired, 0.12)
+		_anim_player.speed_scale = pace
+		_anim_player.play(desired, 0.09 if desired == "slide" else 0.13)
+	else:
+		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, pace, 1.0 - exp(-13.0 * delta))
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_multiplayer_authority():
@@ -572,6 +627,7 @@ func _physics_process(delta: float) -> void:
 
 	var input_active: bool = (Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED or DisplayServer.get_name() == "headless")
 	if state == State.MANTLING:
+		hero_motion_sample = Vector3.ZERO
 		_update_camera_feel(delta)
 		_update_hud()
 		return
@@ -587,6 +643,7 @@ func _physics_process(delta: float) -> void:
 	else:
 		wish_dir = Vector3.ZERO
 
+	var motion_start: Vector3 = global_position
 	if is_bulldozer_charging:
 		_process_bulldozer_charge(delta, wish_dir)
 		move_and_slide()
@@ -610,6 +667,12 @@ func _physics_process(delta: float) -> void:
 		var pre_vel: Vector3 = velocity
 		move_and_slide()
 		_try_step_up(pre_pos, pre_vel, was_grounded, delta)
+
+	var displacement: Vector3 = global_position - motion_start
+	var visual_flags: int = ANIM_GROUNDED if is_on_floor() else 0
+	if input_active and Input.is_action_pressed("crouch"):
+		visual_flags |= ANIM_CROUCH_HELD
+	hero_motion_sample = Vector3(Vector2(displacement.x, displacement.z).length() / maxf(delta, 0.001), velocity.y, float(visual_flags))
 
 	if not is_on_floor() and is_on_wall_only():
 		_wall_coyote_timer = wall_coyote_time

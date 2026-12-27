@@ -57,6 +57,9 @@ properties/10/replication_mode = 2
 properties/11/path = NodePath(".:kinetic_stacks")
 properties/11/spawn = true
 properties/11/replication_mode = 2
+properties/12/path = NodePath(".:hero_motion_sample")
+properties/12/spawn = true
+properties/12/replication_mode = 1
 
 [node name="Player" type="CharacterBody3D"]
 floor_max_angle = 0.872665
