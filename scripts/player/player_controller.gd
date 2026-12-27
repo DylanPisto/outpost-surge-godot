@@ -177,6 +177,9 @@ var _callout_timer: float = 0.0
 var _last_callout: String = ""
 
 var _loaded_hero_id: int = -1
+var _anim_player: AnimationPlayer = null
+var _active_anim: String = ""
+var _prev_vis_pos: Vector3 = Vector3.ZERO
 var _spawn_pos: Vector3 = Vector3(0.0, 0.2, 6.0)
 var _bar_styles_full: Array[StyleBoxFlat] = []
 var _bar_styles_bg: Array[StyleBoxFlat] = []
@@ -277,6 +280,8 @@ func select_hero(new_id: int) -> void:
 
 func _rebuild_hero_model() -> void:
 	_loaded_hero_id = hero_id
+	_anim_player = null
+	_active_anim = ""
 	hero = HeroRoster.get_hero(hero_id)
 	max_hp = float(hero["hp"])
 	for child: Node in visual_root.get_children():
@@ -292,6 +297,13 @@ func _rebuild_hero_model() -> void:
 				inst.rotation.y = PI
 				inst.scale = Vector3.ONE * model_scale
 				visual_root.add_child(inst)
+				_anim_player = _find_animation_player(inst)
+				if _anim_player != null:
+					for loop_clip: String in ["walk", "run", "heavy_block"]:
+						if _anim_player.has_animation(loop_clip):
+							var anim_res: Animation = _anim_player.get_animation(loop_clip)
+							if anim_res != null:
+								anim_res.loop_mode = Animation.LOOP_LINEAR
 				return
 
 	var mi: MeshInstance3D = MeshInstance3D.new()
@@ -304,6 +316,15 @@ func _rebuild_hero_model() -> void:
 	mat.albedo_color = hero["color"] as Color
 	mi.material_override = mat
 	visual_root.add_child(mi)
+
+func _find_animation_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for ch: Node in node.get_children():
+		var found: AnimationPlayer = _find_animation_player(ch)
+		if found != null:
+			return found
+	return null
 
 func _reset_gym_state() -> void:
 	position = _spawn_pos
@@ -361,6 +382,40 @@ func _process(delta: float) -> void:
 	parry_aura.visible = parry_window_left > 0.0
 	if parry_aura.visible:
 		parry_aura.rotate_z(delta * 10.0)
+
+	_update_hero_animation(delta)
+	_prev_vis_pos = global_position
+
+func _update_hero_animation(delta: float) -> void:
+	if _anim_player == null or not is_instance_valid(_anim_player):
+		return
+	var vis_h_speed: float = Vector2(velocity.x, velocity.z).length()
+	var in_air: bool = not is_on_floor() or state == State.MANTLING
+	if not is_multiplayer_authority():
+		var disp: Vector3 = global_position - _prev_vis_pos
+		vis_h_speed = Vector2(disp.x, disp.z).length() / maxf(0.001, delta)
+		in_air = (state == State.MANTLING) or (absf(disp.y) / maxf(0.001, delta) > 1.2)
+
+	var desired: String = ""
+	if is_blocking and _anim_player.has_animation("heavy_block"):
+		desired = "heavy_block"
+	elif in_air and _anim_player.has_animation("jump"):
+		desired = "jump"
+	elif vis_h_speed > 7.8 and _anim_player.has_animation("run"):
+		desired = "run"
+	elif vis_h_speed > 0.45 and _anim_player.has_animation("walk"):
+		desired = "walk"
+
+	if desired.is_empty():
+		if _active_anim != "idle":
+			_active_anim = "idle"
+			if _anim_player.has_animation("walk"):
+				_anim_player.play("walk")
+				_anim_player.seek(0.0, true)
+				_anim_player.pause()
+	elif _active_anim != desired or not _anim_player.is_playing():
+		_active_anim = desired
+		_anim_player.play(desired, 0.12)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_multiplayer_authority():
