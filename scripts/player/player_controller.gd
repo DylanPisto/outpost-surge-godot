@@ -46,6 +46,9 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var stamina_regen_delay: float = 0.6
 @export var stamina_regen_rate: float = 0.62
 @export var dash_stamina_cost: float = 1.0
+@export var double_jump_stamina_cost: float = 1.0
+@export var allow_wall_jump: bool = false
+@export var allow_wall_mantle: bool = false
 
 @export_group("Slide & Slide-Jump")
 @export var slide_min_speed: float = 4.6
@@ -807,9 +810,9 @@ func _physics_process(delta: float) -> void:
 			is_combat_hovering = false
 			smoke_meter = minf(smoke_meter_max, smoke_meter + (smoke_meter_max / maxf(0.1, smoke_recharge_time)) * delta)
 
-		# Aegis uses the same Shift binding for Forest flight while airborne.
-		var healer_midair: bool = (hero_id == 2 and not is_on_floor() and not is_smoke_mode)
-		if input_active and Input.is_action_just_pressed("dash") and state != State.MANTLING and not healer_midair:
+		# Aegis uses the same Shift binding for Forest flight while airborne, and cannot dash unless in Smoke Form.
+		var healer_dash_blocked: bool = (hero_id == 2 and not is_smoke_mode)
+		if input_active and Input.is_action_just_pressed("dash") and state != State.MANTLING and not healer_dash_blocked:
 			_try_dash(wish_dir)
 
 		match state:
@@ -1104,6 +1107,8 @@ func _handle_combat_inputs() -> void:
 		_fire_weapon()
 
 func _try_dash(wish_dir: Vector3) -> void:
+	if hero_id == 2 and not is_smoke_mode:
+		return
 	if _dash_cd_left > 0.01:
 		return
 	var dash_dir: Vector3 = wish_dir
@@ -1227,23 +1232,25 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 			velocity.x = horiz_vel.x
 			velocity.z = horiz_vel.z
 
-		if input_active and _try_start_mantle():
+		if allow_wall_mantle and input_active and _try_start_mantle():
 			return
 
-		if (is_on_wall_only() or _wall_coyote_timer > 0.0) and _jump_buffer_timer > 0.0:
+		if allow_wall_jump and (is_on_wall_only() or _wall_coyote_timer > 0.0) and _jump_buffer_timer > 0.0:
 			_jump_buffer_timer = 0.0
 			_double_jump_used = false
 			var wn: Vector3 = get_wall_normal() if is_on_wall_only() else _last_wall_normal
 			_perform_wall_jump(wish_dir, wn)
 			return
 
-		if hero_id != 2 and not _double_jump_used and _jump_buffer_timer > 0.0:
+		var can_double_jump: bool = (hero_id != 2) or is_smoke_mode
+		if can_double_jump and not _double_jump_used and _jump_buffer_timer > 0.0:
 			_jump_buffer_timer = 0.0
-			_double_jump_used = true
-			velocity.y = double_jump_velocity
-			if wish_dir != Vector3.ZERO and horiz_speed < run_speed * spd_mult:
-				velocity.x = wish_dir.x * (run_speed * spd_mult)
-				velocity.z = wish_dir.z * (run_speed * spd_mult)
+			if consume_stamina(double_jump_stamina_cost):
+				_double_jump_used = true
+				velocity.y = double_jump_velocity
+				if wish_dir != Vector3.ZERO and horiz_speed < run_speed * spd_mult:
+					velocity.x = wish_dir.x * (run_speed * spd_mult)
+					velocity.z = wish_dir.z * (run_speed * spd_mult)
 
 func _enter_slide(horiz_vel: Vector3, wish_dir: Vector3) -> void:
 	_dash_pose_active = false
