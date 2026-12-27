@@ -667,7 +667,7 @@ func _do_impact() -> void:
 			if _printing:
 				_printing = false
 				_emit_popup(global_position + Vector3(0.0, 6.0, 0.0), "BEASTS PRINTED", Color(1.0, 0.8, 0.3))
-				var sp: Node = get_tree().get_first_node_in_group("arena_spawner")
+				var sp: Node = _adds_provider()
 				if sp != null and sp.has_method("spawn_adds"):
 					sp.call("spawn_adds", Kind.LYNX, 2, global_position + _fwd() * 4.0)
 					sp.call("spawn_adds", Kind.STAG, 1, global_position - _fwd() * 4.0)

@@ -681,8 +681,15 @@ func _update_phase() -> void:
 		_emit_popup(global_position + Vector3(0.0, 4.0, 0.0), "PHASE %d" % phase, Color(1.0, 0.55, 0.2))
 		_summon_adds(2 if phase == 2 else 3)
 
+func _adds_provider() -> Node:
+	# The arena / test room that owns this enemy provides spawn_adds()
+	var owner_room: Node = get_parent().get_parent() if get_parent() != null else null
+	if owner_room != null and owner_room.has_method("spawn_adds"):
+		return owner_room
+	return get_tree().get_first_node_in_group("arena_spawner")
+
 func _summon_adds(count: int) -> void:
-	var sp: Node = get_tree().get_first_node_in_group("arena_spawner")
+	var sp: Node = _adds_provider()
 	if sp != null and sp.has_method("spawn_adds"):
 		sp.call("spawn_adds", Kind.SAPPER, count, global_position)
 
