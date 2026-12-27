@@ -8,6 +8,7 @@ const ANIM_CROUCH_HELD: int = 2
 const ANIM_DASHING: int = 4
 const ANIM_DASH_PHASE: int = 8
 const ANIM_FLOATING: int = 16
+const ANIM_MOVE_INPUT: int = 32
 const MELEE_SPEED_REFERENCE: float = 9.6
 const BASE_RUN_CYCLE_RATE: float = 0.75
 # Key times within each existing jump clip, in hero roster order.
@@ -31,8 +32,9 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var run_speed: float = 7.2
 @export var dash_speed: float = 14.5
 @export var dash_duration: float = 0.20
-@export var ground_accel: float = 13.5
-@export var ground_decel: float = 10.5
+@export var ground_accel: float = 15.5
+@export var ground_decel: float = 13.0
+@export var counter_strafe_accel_mult: float = 2.25
 @export var overspeed_decay: float = 4.2
 @export var air_accel: float = 14.0
 @export var jump_velocity: float = 8.8
@@ -316,6 +318,21 @@ var _last_callout: String = ""
 
 var _loaded_hero_id: int = -1
 var _anim_player: AnimationPlayer = null
+var _skeleton: Skeleton3D = null
+var _bone_spine_01: int = -1
+var _bone_spine_02: int = -1
+var _bone_neck: int = -1
+var _bone_head: int = -1
+var _block_overlay_bones: Array[int] = []
+var _block_overlay_rots: Array[Quaternion] = []
+var _block_upper_blend: float = 0.0
+var _pre_aim_bones: Array[int] = []
+var _pre_aim_rots: Array[Quaternion] = []
+var _local_wish_dir: Vector3 = Vector3.ZERO
+var _mouse_turn_impulse: float = 0.0
+var _smoothed_mouse_turn: float = 0.0
+var _smoothed_aim_yaw: float = 0.0
+var _smoothed_aim_pitch: float = -0.10
 var _active_anim: String = ""
 var _anim_ground_speed: float = 0.0
 var _anim_launch_speed: float = 8.8
@@ -476,6 +493,16 @@ func _reset_healer_state() -> void:
 func _rebuild_hero_model() -> void:
 	_loaded_hero_id = hero_id
 	_anim_player = null
+	_skeleton = null
+	_bone_spine_01 = -1
+	_bone_spine_02 = -1
+	_bone_neck = -1
+	_bone_head = -1
+	_block_overlay_bones.clear()
+	_block_overlay_rots.clear()
+	_block_upper_blend = 0.0
+	_pre_aim_bones.clear()
+	_pre_aim_rots.clear()
 	_active_anim = ""
 	_anim_ground_speed = 0.0
 	hero = HeroRoster.get_hero(hero_id)
@@ -494,14 +521,22 @@ func _rebuild_hero_model() -> void:
 				inst.rotation.y = PI
 				inst.scale = Vector3.ONE * model_scale
 				visual_root.add_child(inst)
+				_skeleton = _find_skeleton(inst)
+				if _skeleton != null:
+					_bone_spine_01 = _skeleton.find_bone("spine_01")
+					_bone_spine_02 = _skeleton.find_bone("spine_02")
+					_bone_neck = _skeleton.find_bone("neck")
+					_bone_head = _skeleton.find_bone("head")
 				_anim_player = _find_animation_player(inst)
 				if _anim_player != null:
+					_anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 					_sanitize_hero_animations(_anim_player)
 					for loop_clip: String in ["idle", "walk", "run", "slide", "crouch", "crouch_walk", "fly", "heavy_block"]:
 						if _anim_player.has_animation(loop_clip):
 							var anim_res: Animation = _anim_player.get_animation(loop_clip)
 							if anim_res != null:
 								anim_res.loop_mode = Animation.LOOP_LINEAR
+					_cache_block_upper_body_pose()
 				return
 
 	var mi: MeshInstance3D = MeshInstance3D.new()
@@ -514,6 +549,33 @@ func _rebuild_hero_model() -> void:
 	mat.albedo_color = hero["color"] as Color
 	mi.material_override = mat
 	visual_root.add_child(mi)
+
+func _find_skeleton(node: Node) -> Skeleton3D:
+	if node is Skeleton3D:
+		return node as Skeleton3D
+	for ch: Node in node.get_children():
+		var found: Skeleton3D = _find_skeleton(ch)
+		if found != null:
+			return found
+	return null
+
+func _cache_block_upper_body_pose() -> void:
+	if _skeleton == null or _anim_player == null or not _anim_player.has_animation("heavy_block"):
+		return
+	var anim: Animation = _anim_player.get_animation("heavy_block")
+	if anim == null:
+		return
+	var arm_names: Array[String] = ["clavicle_L", "upperarm_L", "lowerarm_L", "hand_L", "clavicle_R", "upperarm_R", "lowerarm_R", "hand_R"]
+	for t_idx: int in range(anim.get_track_count()):
+		if anim.track_get_type(t_idx) != Animation.TYPE_ROTATION_3D or anim.track_get_key_count(t_idx) < 1:
+			continue
+		var t_path: NodePath = anim.track_get_path(t_idx)
+		var bone_name: String = String(t_path.get_concatenated_subnames())
+		if bone_name in arm_names:
+			var b_idx: int = _skeleton.find_bone(bone_name)
+			if b_idx >= 0:
+				_block_overlay_bones.append(b_idx)
+				_block_overlay_rots.append((anim.track_get_key_value(t_idx, 0) as Quaternion).normalized())
 
 func _sanitize_hero_animations(ap: AnimationPlayer) -> void:
 	for anim_name: String in ap.get_animation_list():
@@ -573,6 +635,12 @@ func _reset_gym_state() -> void:
 	_has_prev_visual_pos = false
 	_anim_air_frac = 0.25
 	_anim_backpedaling = false
+	_local_wish_dir = Vector3.ZERO
+	_mouse_turn_impulse = 0.0
+	_smoothed_mouse_turn = 0.0
+	_smoothed_aim_yaw = 0.0
+	_smoothed_aim_pitch = _head_pitch
+	_block_upper_blend = 0.0
 	hp = max_hp
 	overshield = 0.0
 	overshield_time_left = 0.0
@@ -674,6 +742,9 @@ func _process(delta: float) -> void:
 	_update_hero_animation(delta)
 
 func _update_visual_rig(delta: float) -> void:
+	_smoothed_mouse_turn = lerpf(_smoothed_mouse_turn, _mouse_turn_impulse, 1.0 - exp(-18.0 * delta))
+	_mouse_turn_impulse = lerpf(_mouse_turn_impulse, 0.0, 1.0 - exp(-14.0 * delta))
+
 	var horiz_world_vel: Vector3 = Vector3.ZERO
 	if is_multiplayer_authority():
 		horiz_world_vel = Vector3(velocity.x, 0.0, velocity.z)
@@ -684,27 +755,44 @@ func _update_visual_rig(delta: float) -> void:
 		_prev_visual_pos = global_position
 		_has_prev_visual_pos = true
 
-	var local_v: Vector3 = global_transform.basis.inverse() * horiz_world_vel
+	var dir_world_vel: Vector3 = horiz_world_vel
+	if is_multiplayer_authority() and _local_wish_dir != Vector3.ZERO and state == State.NORMAL:
+		dir_world_vel = horiz_world_vel + _local_wish_dir * (run_speed * 0.45)
+
+	var basis_inv: Basis = global_transform.basis.inverse()
+	var local_v: Vector3 = basis_inv * horiz_world_vel
 	var fwd_spd: float = -local_v.z
 	var right_spd: float = local_v.x
 	var horiz_spd: float = horiz_world_vel.length()
 
-	var turn_rate: float = float(hero.get("turn_yaw_speed", 12.0))
+	var local_dir: Vector3 = basis_inv * dir_world_vel
+	var dir_fwd: float = -local_dir.z
+	var dir_right: float = local_dir.x
+	var dir_spd: float = Vector2(dir_right, dir_fwd).length()
+
+	var turn_rate: float = float(hero.get("turn_yaw_speed", 14.0))
 	var lean_max: float = float(hero.get("lean_pitch_max", 0.10))
 	var bank_max: float = float(hero.get("bank_roll_max", 0.08))
 	var bob_amp: float = float(hero.get("float_bob_amp", 0.0))
 	var bob_freq: float = float(hero.get("float_bob_freq", 0.0))
 
-	_anim_backpedaling = false
 	var target_yaw: float = 0.0
 	if state == State.SLIDING and horiz_spd > 0.5:
+		_anim_backpedaling = false
 		target_yaw = atan2(-right_spd, fwd_spd)
-	elif horiz_spd > 0.35 and not is_blocking:
-		if fwd_spd >= -0.22 * horiz_spd:
-			target_yaw = clampf(atan2(-right_spd, maxf(0.15, fwd_spd)), deg_to_rad(-68.0), deg_to_rad(68.0))
-		else:
-			target_yaw = clampf(atan2(right_spd, -fwd_spd) * 0.55, deg_to_rad(-38.0), deg_to_rad(38.0))
+	elif dir_spd > 0.28:
+		if dir_fwd < -0.38 * dir_spd:
 			_anim_backpedaling = true
+		elif dir_fwd > -0.12 * dir_spd:
+			_anim_backpedaling = false
+		var max_strafe_yaw: float = deg_to_rad(32.0) if is_blocking else deg_to_rad(74.0)
+		var max_back_yaw: float = deg_to_rad(28.0) if is_blocking else deg_to_rad(48.0)
+		if not _anim_backpedaling:
+			target_yaw = clampf(atan2(-dir_right, maxf(0.12, dir_fwd)), -max_strafe_yaw, max_strafe_yaw)
+		else:
+			target_yaw = clampf(atan2(dir_right, maxf(0.12, -dir_fwd)), -max_back_yaw, max_back_yaw)
+	else:
+		_anim_backpedaling = false
 
 	var yaw_alpha: float = 1.0 - exp(-turn_rate * delta)
 	visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, yaw_alpha)
@@ -712,7 +800,9 @@ func _update_visual_rig(delta: float) -> void:
 	var fallback_slide: bool = state == State.SLIDING and (_anim_player == null or not _anim_player.has_animation("slide"))
 	var target_scale_y: float = 0.65 if fallback_slide else 1.0
 	var ref_run: float = maxf(run_speed, 1.0)
-	var target_pitch: float = clampf(fwd_spd / ref_run, -0.6, 1.35) * lean_max
+	var eff_fwd: float = lerpf(fwd_spd, dir_fwd, 0.35)
+	var eff_right: float = lerpf(right_spd, dir_right, 0.35)
+	var target_pitch: float = clampf(eff_fwd / ref_run, -0.6, 1.35) * lean_max
 	if fallback_slide:
 		target_pitch = 0.45
 	elif state == State.MANTLING:
@@ -724,11 +814,11 @@ func _update_visual_rig(delta: float) -> void:
 	elif hero_id == 2 and is_smoke_mode:
 		target_pitch = maxf(target_pitch, 0.10)
 
-	var target_roll: float = clampf(-right_spd / ref_run, -1.2, 1.2) * bank_max
+	var target_roll: float = clampf(-eff_right / ref_run, -1.2, 1.2) * bank_max + clampf(_smoothed_mouse_turn * 0.045, -0.055, 0.055)
 	if state == State.SLIDING:
 		target_roll *= 1.25
 
-	var tilt_alpha: float = 1.0 - exp(-12.0 * delta)
+	var tilt_alpha: float = 1.0 - exp(-14.0 * delta)
 	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, tilt_alpha)
 	visual_root.rotation.x = lerpf(visual_root.rotation.x, target_pitch, tilt_alpha)
 	visual_root.rotation.z = lerpf(visual_root.rotation.z, target_roll, tilt_alpha)
@@ -738,20 +828,51 @@ func _update_visual_rig(delta: float) -> void:
 	if bob_amp > 0.0 and state != State.SLIDING:
 		_float_phase += delta * bob_freq * TAU
 		var flags: int = roundi(hero_motion_sample.z)
-		var hovering: bool = (flags & ANIM_FLOATING) != 0
-		var move_lift: float = 0.03 if (horiz_spd > 0.4 or hovering) else 0.0
-		float_y = bob_amp * sin(_float_phase) + move_lift
+		var airborne_or_floating: bool = ((flags & ANIM_FLOATING) != 0) or ((flags & ANIM_GROUNDED) == 0)
+		if airborne_or_floating:
+			float_y = bob_amp * sin(_float_phase) + 0.032
+		else:
+			float_y = bob_amp * 0.18 * sin(_float_phase)
 	visual_root.position.y = lerpf(visual_root.position.y, float_y - _visual_land_offset, 1.0 - exp(-14.0 * delta))
 
 func _update_hero_animation(delta: float) -> void:
-	if _anim_player == null or not is_instance_valid(_anim_player):
+	_restore_pre_aim_poses()
+	if _anim_player != null and is_instance_valid(_anim_player):
+		_step_hero_animation_clip(delta)
+	_capture_pre_aim_poses()
+	_apply_upper_body_mouse_aim(delta)
+
+func _restore_pre_aim_poses() -> void:
+	if _skeleton == null or not is_instance_valid(_skeleton):
 		return
+	for i: int in range(_pre_aim_bones.size()):
+		var b_idx: int = _pre_aim_bones[i]
+		if b_idx >= 0:
+			_skeleton.set_bone_pose_rotation(b_idx, _pre_aim_rots[i])
+
+func _capture_pre_aim_poses() -> void:
+	_pre_aim_bones.clear()
+	_pre_aim_rots.clear()
+	if _skeleton == null or not is_instance_valid(_skeleton):
+		return
+	var tracked: Array[int] = [_bone_spine_01, _bone_spine_02, _bone_neck, _bone_head]
+	for b_idx: int in tracked:
+		if b_idx >= 0 and not (b_idx in _pre_aim_bones):
+			_pre_aim_bones.append(b_idx)
+			_pre_aim_rots.append(_skeleton.get_bone_pose_rotation(b_idx))
+	for b_idx2: int in _block_overlay_bones:
+		if b_idx2 >= 0 and not (b_idx2 in _pre_aim_bones):
+			_pre_aim_bones.append(b_idx2)
+			_pre_aim_rots.append(_skeleton.get_bone_pose_rotation(b_idx2))
+
+func _step_hero_animation_clip(delta: float) -> void:
 	var flags: int = roundi(hero_motion_sample.z)
 	var grounded: bool = (flags & ANIM_GROUNDED) != 0 and state != State.MANTLING and not (hero_id == 2 and is_smoke_mode)
 	var crouch_held: bool = (flags & ANIM_CROUCH_HELD) != 0
 	var floating: bool = (flags & ANIM_FLOATING) != 0
+	var move_intent: bool = (flags & ANIM_MOVE_INPUT) != 0
 	var vertical_speed: float = hero_motion_sample.y
-	_anim_ground_speed = lerpf(_anim_ground_speed, hero_motion_sample.x, 1.0 - exp(-16.0 * delta))
+	_anim_ground_speed = lerpf(_anim_ground_speed, hero_motion_sample.x, 1.0 - exp(-18.0 * delta))
 
 	if (flags & ANIM_DASHING) != 0 and state == State.NORMAL and _anim_player.has_animation("dash"):
 		var phase: int = flags & ANIM_DASH_PHASE
@@ -759,8 +880,12 @@ func _update_hero_animation(delta: float) -> void:
 			_anim_player.speed_scale = 1.0
 			var dash_rate: float = (_anim_player.get_animation("dash").length - 0.03) / maxf(dash_duration, 0.01)
 			_anim_player.play("dash", 0.035, dash_rate)
+			_anim_player.advance(0.0)
 		elif phase != _shown_dash_phase:
 			_anim_player.seek(0.0, true)
+			_anim_player.advance(0.0)
+		else:
+			_anim_player.advance(delta)
 		_shown_dash_phase = phase
 		_active_anim = "dash"
 		_anim_prev_vy = vertical_speed
@@ -773,8 +898,10 @@ func _update_hero_animation(delta: float) -> void:
 			_active_anim = "fly"
 			_anim_player.speed_scale = fly_rate
 			_anim_player.play("fly", 0.18)
+			_anim_player.advance(delta)
 		else:
 			_anim_player.speed_scale = lerpf(_anim_player.speed_scale, fly_rate, 1.0 - exp(-10.0 * delta))
+			_anim_player.advance(delta)
 		_anim_prev_vy = vertical_speed
 		return
 
@@ -794,20 +921,23 @@ func _update_hero_animation(delta: float) -> void:
 		else:
 			_anim_air_frac = lerpf(_anim_air_frac, target_frac, 1.0 - exp(-14.0 * delta))
 		_anim_player.seek(_anim_air_frac * _anim_player.get_animation("jump").length, true)
+		_anim_player.advance(0.0)
 		_anim_prev_vy = vertical_speed
 		return
 	_anim_prev_vy = vertical_speed
 
-	# Skip jump_land skating completely when moving, sliding, blocking, or for weightless Aegis
-	var allow_land_clip: bool = hero_id != 2 and _anim_ground_speed <= 0.55 and state == State.NORMAL and not crouch_held and not is_blocking
+	# Skip jump_land skating completely when moving, holding WASD, sliding, blocking, or for weightless Aegis
+	var allow_land_clip: bool = hero_id != 2 and not move_intent and _anim_ground_speed <= 0.45 and state == State.NORMAL and not crouch_held and not is_blocking
 	if grounded and _active_anim == "jump_air" and allow_land_clip and _anim_player.has_animation("jump"):
 		_anim_player.speed_scale = 1.0
 		_anim_player.play("jump", 0.06, 1.0)
 		var contact: float = JUMP_MARKS[clampi(hero_id, 0, JUMP_MARKS.size() - 1)].z
 		_anim_player.seek(contact * _anim_player.get_animation("jump").length, true)
+		_anim_player.advance(0.0)
 		_active_anim = "jump_land"
 		return
 	if _active_anim == "jump_land" and _anim_player.is_playing() and allow_land_clip:
+		_anim_player.advance(delta)
 		return
 
 	var desired: String = ""
@@ -815,26 +945,26 @@ func _update_hero_animation(delta: float) -> void:
 	var hero_speed: float = float(hero.get("speed_mult", 1.0))
 	var run_ref: float = maxf(run_speed * hero_speed, 0.01)
 	var hero_run_rate: float = float(hero.get("run_cycle_rate", BASE_RUN_CYCLE_RATE))
-	var moving: bool = _anim_ground_speed > (0.24 if _active_anim == "run" else 0.36)
+	var moving: bool = move_intent or _anim_ground_speed > (0.22 if _active_anim == "run" else 0.34)
 
+	# Standard grounded locomotion is ALWAYS running whenever moving (never walk or crouch_walk).
 	if state == State.SLIDING and _anim_player.has_animation("slide"):
 		desired = "slide"
 		pace = clampf(_anim_ground_speed / 11.0, 0.75, 1.35)
-	elif is_blocking and _anim_player.has_animation("heavy_block"):
-		desired = "heavy_block"
-	elif grounded and crouch_held and _anim_player.has_animation("crouch"):
-		var moving_low: bool = _anim_ground_speed > (0.28 if _active_anim == "crouch_walk" else 0.44)
-		desired = "crouch_walk" if moving_low and _anim_player.has_animation("crouch_walk") else "crouch"
-		if desired == "crouch_walk":
-			pace = clampf(_anim_ground_speed / 2.2, 0.65, 1.45)
 	elif moving:
 		if _anim_player.has_animation("run"):
 			desired = "run"
-			var raw_pace: float = clampf(hero_run_rate * _anim_ground_speed / run_ref, 0.62, 1.48)
+			var intent_floor: float = (0.48 if is_blocking else 0.72) * run_ref if move_intent else 0.0
+			var eff_spd: float = maxf(_anim_ground_speed, intent_floor)
+			var raw_pace: float = clampf(hero_run_rate * eff_spd / run_ref, 0.64, 1.52)
 			pace = -raw_pace if _anim_backpedaling else raw_pace
 		elif _anim_player.has_animation("walk"):
 			desired = "walk"
 			pace = clampf(_anim_ground_speed / run_ref, 0.60, 1.30)
+	elif is_blocking and _anim_player.has_animation("heavy_block"):
+		desired = "heavy_block"
+	elif grounded and crouch_held and _anim_player.has_animation("crouch"):
+		desired = "crouch"
 
 	if desired.is_empty():
 		if _anim_player.has_animation("idle"):
@@ -848,26 +978,81 @@ func _update_hero_animation(delta: float) -> void:
 					_anim_player.play("walk", 0.14)
 					_anim_player.seek(0.0, true)
 					_anim_player.pause()
+					_anim_player.advance(0.0)
 			return
 
 	if _active_anim != desired or not _anim_player.is_playing():
 		var leaving_dash: bool = _active_anim == "dash"
 		_active_anim = desired
 		_anim_player.speed_scale = pace
-		var blend_time: float = 0.15
+		var blend_time: float = 0.14
 		if leaving_dash:
 			blend_time = 0.06
 		elif desired == "slide":
 			blend_time = 0.07 if hero_id == 1 else (0.09 if hero_id == 2 else 0.11)
+		elif desired == "run":
+			blend_time = 0.10
 		elif desired == "heavy_block":
 			blend_time = 0.10
-		elif desired == "crouch" or desired == "crouch_walk":
+		elif desired == "crouch":
 			blend_time = 0.14
 		elif desired == "idle":
-			blend_time = 0.20
-		_anim_player.play(desired, blend_time, pace)
+			blend_time = 0.18
+		_anim_player.play(desired, blend_time, 1.0, pace < 0.0)
+		_anim_player.advance(delta)
 	else:
-		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, pace, 1.0 - exp(-13.0 * delta))
+		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, pace, 1.0 - exp(-14.0 * delta))
+		_anim_player.advance(delta)
+
+func _apply_upper_body_mouse_aim(delta: float) -> void:
+	if _skeleton == null or not is_instance_valid(_skeleton):
+		return
+
+	var target_block_blend: float = 1.0 if (hero_id == 0 and is_blocking and _active_anim == "run") else 0.0
+	_block_upper_blend = lerpf(_block_upper_blend, target_block_blend, 1.0 - exp(-16.0 * delta))
+	if _block_upper_blend > 0.01 and not _block_overlay_bones.is_empty():
+		for i: int in range(_block_overlay_bones.size()):
+			var b_idx: int = _block_overlay_bones[i]
+			var cur_q: Quaternion = _skeleton.get_bone_pose_rotation(b_idx)
+			_skeleton.set_bone_pose_rotation(b_idx, cur_q.slerp(_block_overlay_rots[i], _block_upper_blend).normalized())
+
+	var raw_pitch: float = _head_pitch if is_multiplayer_authority() else head.rotation.x
+	var pitch_scale: float = 0.55 if state == State.SLIDING else (0.35 if state == State.MANTLING else 1.0)
+	var yaw_counter_weight: float = 0.0 if state == State.MANTLING else (0.38 if state == State.SLIDING else (0.78 if _active_anim == "fly" else 0.90))
+
+	var target_aim_yaw: float = clampf(-visual_root.rotation.y * yaw_counter_weight + _smoothed_mouse_turn * 0.16, deg_to_rad(-70.0), deg_to_rad(70.0))
+	var target_aim_pitch: float = clampf(raw_pitch * pitch_scale, deg_to_rad(-54.0), deg_to_rad(54.0))
+
+	var aim_alpha: float = 1.0 - exp(-22.0 * delta)
+	_smoothed_aim_yaw = lerpf(_smoothed_aim_yaw, target_aim_yaw, aim_alpha)
+	_smoothed_aim_pitch = lerpf(_smoothed_aim_pitch, target_aim_pitch, aim_alpha)
+
+	var player_to_skel: Basis = (_skeleton.global_transform.basis.inverse() * global_transform.basis).orthonormalized()
+	var skel_up: Vector3 = (player_to_skel * Vector3.UP).normalized()
+	var skel_cam_right: Vector3 = (player_to_skel * Vector3.RIGHT).normalized()
+	var skel_cam_fwd: Vector3 = (player_to_skel * Vector3.FORWARD).normalized()
+
+	var r1: Basis = Basis(skel_cam_right, _smoothed_aim_pitch * 0.22) * Basis(skel_up, _smoothed_aim_yaw * 0.28)
+	_rotate_bone_in_skel_space(_bone_spine_01, r1)
+
+	var r2: Basis = Basis(skel_cam_right, _smoothed_aim_pitch * 0.33) * Basis(skel_up, _smoothed_aim_yaw * 0.38)
+	_rotate_bone_in_skel_space(_bone_spine_02, r2)
+
+	var r3: Basis = Basis(skel_cam_right, _smoothed_aim_pitch * 0.18) * Basis(skel_up, _smoothed_aim_yaw * 0.14)
+	_rotate_bone_in_skel_space(_bone_neck, r3)
+
+	var head_roll: float = clampf(-_smoothed_mouse_turn * 0.08, -0.10, 0.10)
+	var r4: Basis = Basis(skel_cam_fwd, head_roll) * Basis(skel_cam_right, _smoothed_aim_pitch * 0.27) * Basis(skel_up, _smoothed_aim_yaw * 0.20)
+	_rotate_bone_in_skel_space(_bone_head, r4)
+
+func _rotate_bone_in_skel_space(bone_idx: int, rot_skel: Basis) -> void:
+	if bone_idx < 0:
+		return
+	var cur_local: Basis = Basis(_skeleton.get_bone_pose_rotation(bone_idx)).orthonormalized()
+	var cur_global: Basis = _skeleton.get_bone_global_pose(bone_idx).basis.orthonormalized()
+	var delta_local: Basis = cur_global.inverse() * rot_skel * cur_global
+	var new_local: Basis = (cur_local * delta_local).orthonormalized()
+	_skeleton.set_bone_pose_rotation(bone_idx, new_local.get_rotation_quaternion().normalized())
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_multiplayer_authority():
@@ -898,7 +1083,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
 		var motion: InputEventMouseMotion = event as InputEventMouseMotion
-		rotate_y(-motion.relative.x * mouse_sensitivity)
+		var yaw_delta: float = -motion.relative.x * mouse_sensitivity
+		rotate_y(yaw_delta)
+		_mouse_turn_impulse = clampf(_mouse_turn_impulse + yaw_delta * 14.0, -1.25, 1.25)
 		_head_pitch = clampf(_head_pitch - motion.relative.y * mouse_sensitivity, deg_to_rad(-82.0), deg_to_rad(82.0))
 		head.rotation.x = _head_pitch
 
@@ -911,6 +1098,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if _hitstop_left > 0.0:
+		_local_wish_dir = Vector3.ZERO
 		_hitstop_left = maxf(0.0, _hitstop_left - delta)
 		_update_camera_feel(delta)
 		_update_hud()
@@ -944,6 +1132,7 @@ func _physics_process(delta: float) -> void:
 
 	var input_active: bool = (Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED or DisplayServer.get_name() == "headless")
 	if state == State.MANTLING:
+		_local_wish_dir = Vector3.ZERO
 		hero_motion_sample = Vector3.ZERO
 		_update_camera_feel(delta)
 		_update_hud()
@@ -959,6 +1148,7 @@ func _physics_process(delta: float) -> void:
 		wish_dir = wish_dir.normalized()
 	else:
 		wish_dir = Vector3.ZERO
+	_local_wish_dir = wish_dir
 
 	var motion_start: Vector3 = global_position
 	if is_bulldozer_charging:
@@ -1006,6 +1196,8 @@ func _physics_process(delta: float) -> void:
 	var visual_flags: int = ANIM_GROUNDED if is_on_floor() else 0
 	if input_active and Input.is_action_pressed("crouch"):
 		visual_flags |= ANIM_CROUCH_HELD
+	if wish_dir != Vector3.ZERO:
+		visual_flags |= ANIM_MOVE_INPUT
 	if _dash_timer > 0.0 and _dash_pose_active and not is_bulldozer_charging and not is_shield_slamming:
 		visual_flags |= ANIM_DASHING | _dash_pose_phase
 	var aegis_flying: bool = (hero_id == 2 and not is_on_floor() and input_active and Input.is_action_pressed("dash") and smoke_meter > 0.001)
@@ -1356,7 +1548,9 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 					var steered: Vector3 = horiz_vel.normalized().lerp(wish_dir, clampf(eff_g_accel * delta * 0.4, 0.0, 1.0)).normalized()
 					horiz_vel = steered * decayed_spd
 				else:
-					horiz_vel = horiz_vel.lerp(wish_dir * target_speed, clampf(eff_g_accel * delta, 0.0, 1.0))
+					var align: float = horiz_vel.normalized().dot(wish_dir) if horiz_speed > 0.35 else 1.0
+					var turn_boost: float = lerpf(counter_strafe_accel_mult, 1.0, clampf((align + 1.0) * 0.5, 0.0, 1.0))
+					horiz_vel = horiz_vel.lerp(wish_dir * target_speed, clampf(eff_g_accel * turn_boost * delta, 0.0, 1.0))
 			else:
 				horiz_vel = horiz_vel.lerp(Vector3.ZERO, clampf(eff_g_decel * delta, 0.0, 1.0))
 			velocity.x = horiz_vel.x
@@ -2507,13 +2701,14 @@ func _update_camera_feel(delta: float) -> void:
 	var right_axis: Vector3 = global_transform.basis.x
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var lat_speed: float = horiz_vel.dot(right_axis)
+	var mouse_roll: float = clampf(_smoothed_mouse_turn * 0.012, -0.02, 0.02)
 	var target_roll: float = 0.0
 	if state == State.SLIDING:
-		target_roll = deg_to_rad(-2.0) + clampf(-lat_speed * 0.0055, -0.09, 0.09)
+		target_roll = deg_to_rad(-2.0) + clampf(-lat_speed * 0.0055, -0.09, 0.09) + mouse_roll
 	elif state == State.MANTLING:
 		target_roll = deg_to_rad(-2.2)
 	else:
-		target_roll = clampf(-lat_speed * 0.0035, -0.04, 0.04)
+		target_roll = clampf(-lat_speed * 0.0038, -0.045, 0.045) + mouse_roll
 	head.rotation.z = lerpf(head.rotation.z, target_roll, minf(1.0, delta * 12.0))
 
 	var speed_ratio: float = clampf((horiz_vel.length() - run_speed) / maxf(1.0, dash_speed - run_speed), 0.0, 1.0)
