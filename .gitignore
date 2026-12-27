@@ -2,6 +2,9 @@
 .godot/
 build/
 export_credentials.cfg
+assets/models/enemies/lineup/*.import
+assets/models/enemies/lineup/*.jpg
+assets/models/enemies/lineup/*.png
 
 # Meshy local download collection staging
 Meshy/2_DOWNLOAD_READY_MODELS/models/

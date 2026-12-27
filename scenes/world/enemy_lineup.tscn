@@ -1,64 +1,110 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=18 format=3]
 
+[ext_resource type="Script" path="res://scripts/world/enemy_lineup.gd" id="1_script"]
 [ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/candle-archer.glb" id="1_enemy"]
 [ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/candle-sapper.glb" id="2_enemy"]
 [ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/candle-medic.glb" id="3_enemy"]
 [ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/candle-brute.glb" id="4_enemy"]
-[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/gargoyle-sentry.glb" id="5_enemy"]
-[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/gargoyle-mystic.glb" id="6_enemy"]
-[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/gargoyle-slayer.glb" id="7_enemy"]
-[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/gargoyle-goliath.glb" id="8_enemy"]
-[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/stone-archdemon.glb" id="9_enemy"]
-[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/arbor-fabricator.glb" id="10_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/candle-weaver.glb" id="5_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/shadow-lynx.glb" id="6_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/razorback-boar.glb" id="7_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/forest-hawk.glb" id="8_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/great-horned-stag.glb" id="9_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/forest-bear.glb" id="10_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/arbor-fabricator.glb" id="11_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/gargoyle-sentry.glb" id="12_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/gargoyle-mystic.glb" id="13_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/gargoyle-slayer.glb" id="14_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/gargoyle-goliath.glb" id="15_enemy"]
+[ext_resource type="PackedScene" path="res://assets/models/enemies/lineup/stone-archdemon.glb" id="16_enemy"]
 
 [node name="EnemyLineup" type="Node3D"]
+script = ExtResource("1_script")
 
 [node name="Models" type="Node3D" parent="."]
 
 [node name="CandleArcher" parent="Models" instance=ExtResource("1_enemy")]
-position = Vector3(-14.359550, 0, 0)
-scale = Vector3(0.81432623, 0.81432623, 0.81432623)
+position = Vector3(-34.2, 0, 0)
 
 [node name="CandleSapper" parent="Models" instance=ExtResource("2_enemy")]
-position = Vector3(-12.602875, 0, 0)
-scale = Vector3(0.78930420, 0.78930420, 0.78930420)
+position = Vector3(-31.5, 0, 0)
 
 [node name="CandleMedic" parent="Models" instance=ExtResource("3_enemy")]
-position = Vector3(-10.905061, 0, 0)
-scale = Vector3(0.88234607, 0.88234607, 0.88234607)
+position = Vector3(-28.8, 0, 0)
 
 [node name="CandleBrute" parent="Models" instance=ExtResource("4_enemy")]
-position = Vector3(-8.991976, 0, 0)
-scale = Vector3(1.02362040, 1.02362040, 1.02362040)
+position = Vector3(-25.8, 0, 0)
 
-[node name="GargoyleSentry" parent="Models" instance=ExtResource("5_enemy")]
-position = Vector3(-5.758420, 0, 0)
-scale = Vector3(1.06173784, 1.06173784, 1.06173784)
+[node name="CandleWeaver" parent="Models" instance=ExtResource("5_enemy")]
+position = Vector3(-21.0, 0, 0)
 
-[node name="GargoyleMystic" parent="Models" instance=ExtResource("6_enemy")]
-position = Vector3(-3.035489, 0, 0)
-scale = Vector3(1.01961292, 1.01961292, 1.01961292)
+[node name="ShadowLynx" parent="Models" instance=ExtResource("6_enemy")]
+position = Vector3(-13.8, 0, 0)
 
-[node name="GargoyleSlayer" parent="Models" instance=ExtResource("7_enemy")]
-position = Vector3(-0.129028, 0, 0)
-scale = Vector3(1.22312217, 1.22312217, 1.22312217)
+[node name="RazorbackBoar" parent="Models" instance=ExtResource("7_enemy")]
+position = Vector3(-10.4, 0, 0)
 
-[node name="GargoyleGoliath" parent="Models" instance=ExtResource("8_enemy")]
-position = Vector3(3.133108, 0, 0)
-scale = Vector3(1.33928832, 1.33928832, 1.33928832)
+[node name="ForestHawk" parent="Models" instance=ExtResource("8_enemy")]
+position = Vector3(-6.8, 1.15, 0)
 
-[node name="StoneArchdemon" parent="Models" instance=ExtResource("9_enemy")]
-position = Vector3(8.188891, 0, 0)
-scale = Vector3(2.37216022, 2.37216022, 2.37216022)
+[node name="GreatHornedStag" parent="Models" instance=ExtResource("9_enemy")]
+position = Vector3(-2.8, 0, 0)
 
-[node name="ArborFabricator" parent="Models" instance=ExtResource("10_enemy")]
-position = Vector3(13.072214, 0, 0)
-scale = Vector3(2.08260769, 2.08260769, 2.08260769)
+[node name="ForestBear" parent="Models" instance=ExtResource("10_enemy")]
+position = Vector3(1.6, 0, 0)
+
+[node name="ArborFabricator" parent="Models" instance=ExtResource("11_enemy")]
+position = Vector3(7.4, 0, 0)
+
+[node name="GargoyleSentry" parent="Models" instance=ExtResource("12_enemy")]
+position = Vector3(14.8, 0, 0)
+
+[node name="GargoyleMystic" parent="Models" instance=ExtResource("13_enemy")]
+position = Vector3(18.4, 0.35, 0)
+
+[node name="GargoyleSlayer" parent="Models" instance=ExtResource("14_enemy")]
+position = Vector3(22.0, 0, 0)
+
+[node name="GargoyleGoliath" parent="Models" instance=ExtResource("15_enemy")]
+position = Vector3(26.4, 0, 0)
+
+[node name="StoneArchdemon" parent="Models" instance=ExtResource("16_enemy")]
+position = Vector3(32.2, 0, 0)
 
 [node name="Nameplates" type="Node3D" parent="."]
 
+[node name="Biome1Header" type="Label3D" parent="Nameplates"]
+position = Vector3(-27.6, 4.9, 0.2)
+billboard = 1
+pixel_size = 0.0072
+modulate = Color(1, 0.72, 0.34, 1)
+outline_modulate = Color(0.06, 0.07, 0.1, 1)
+text = "BIOME 1 · THE TALLOW FOUNDRY"
+font_size = 52
+outline_size = 12
+
+[node name="Biome2Header" type="Label3D" parent="Nameplates"]
+position = Vector3(-3.2, 5.1, 0.2)
+billboard = 1
+pixel_size = 0.0072
+modulate = Color(0.38, 0.96, 0.6, 1)
+outline_modulate = Color(0.06, 0.07, 0.1, 1)
+text = "BIOME 2 · THE FILAMENT CANOPY"
+font_size = 52
+outline_size = 12
+
+[node name="Biome3Header" type="Label3D" parent="Nameplates"]
+position = Vector3(23.5, 5.2, 0.2)
+billboard = 1
+pixel_size = 0.0072
+modulate = Color(0.56, 0.88, 1, 1)
+outline_modulate = Color(0.06, 0.07, 0.1, 1)
+text = "BIOME 3 · THE SHATTERED BELFRY"
+font_size = 52
+outline_size = 12
+
 [node name="CandleArcher" type="Label3D" parent="Nameplates"]
-position = Vector3(-14.359550, 1.9000, 0.2)
+position = Vector3(-34.2, 1.9, 0.2)
 billboard = 1
 pixel_size = 0.0058
 modulate = Color(1, 0.83, 0.63, 1)
@@ -68,7 +114,7 @@ font_size = 43
 outline_size = 10
 
 [node name="CandleSapper" type="Label3D" parent="Nameplates"]
-position = Vector3(-12.602875, 1.8500, 0.2)
+position = Vector3(-31.5, 1.85, 0.2)
 billboard = 1
 pixel_size = 0.0058
 modulate = Color(1, 0.83, 0.63, 1)
@@ -78,7 +124,7 @@ font_size = 43
 outline_size = 10
 
 [node name="CandleMedic" type="Label3D" parent="Nameplates"]
-position = Vector3(-10.905061, 2.0300, 0.2)
+position = Vector3(-28.8, 2.02, 0.2)
 billboard = 1
 pixel_size = 0.0058
 modulate = Color(1, 0.83, 0.63, 1)
@@ -88,7 +134,7 @@ font_size = 43
 outline_size = 10
 
 [node name="CandleBrute" type="Label3D" parent="Nameplates"]
-position = Vector3(-8.991976, 2.3000, 0.2)
+position = Vector3(-25.8, 2.3, 0.2)
 billboard = 1
 pixel_size = 0.0058
 modulate = Color(1, 0.83, 0.63, 1)
@@ -97,8 +143,78 @@ text = "Candle Brute"
 font_size = 43
 outline_size = 10
 
+[node name="CandleWeaver" type="Label3D" parent="Nameplates"]
+position = Vector3(-21.0, 3.55, 0.2)
+billboard = 1
+pixel_size = 0.0062
+modulate = Color(1, 0.9, 0.55, 1)
+outline_modulate = Color(0.07, 0.09, 0.13, 1)
+text = "BOSS: Candle-Weaver"
+font_size = 45
+outline_size = 11
+
+[node name="ShadowLynx" type="Label3D" parent="Nameplates"]
+position = Vector3(-13.8, 1.8, 0.2)
+billboard = 1
+pixel_size = 0.0058
+modulate = Color(0.62, 0.98, 0.74, 1)
+outline_modulate = Color(0.07, 0.09, 0.13, 1)
+text = "Shadow Lynx"
+font_size = 43
+outline_size = 10
+
+[node name="RazorbackBoar" type="Label3D" parent="Nameplates"]
+position = Vector3(-10.4, 2.1, 0.2)
+billboard = 1
+pixel_size = 0.0058
+modulate = Color(0.62, 0.98, 0.74, 1)
+outline_modulate = Color(0.07, 0.09, 0.13, 1)
+text = "Razorback Boar"
+font_size = 43
+outline_size = 10
+
+[node name="ForestHawk" type="Label3D" parent="Nameplates"]
+position = Vector3(-6.8, 2.55, 0.2)
+billboard = 1
+pixel_size = 0.0058
+modulate = Color(0.62, 0.98, 0.74, 1)
+outline_modulate = Color(0.07, 0.09, 0.13, 1)
+text = "Forest Hawk"
+font_size = 43
+outline_size = 10
+
+[node name="GreatHornedStag" type="Label3D" parent="Nameplates"]
+position = Vector3(-2.8, 3.15, 0.2)
+billboard = 1
+pixel_size = 0.0058
+modulate = Color(0.62, 0.98, 0.74, 1)
+outline_modulate = Color(0.07, 0.09, 0.13, 1)
+text = "Great Horned Stag"
+font_size = 43
+outline_size = 10
+
+[node name="ForestBear" type="Label3D" parent="Nameplates"]
+position = Vector3(1.6, 2.7, 0.2)
+billboard = 1
+pixel_size = 0.0058
+modulate = Color(0.62, 0.98, 0.74, 1)
+outline_modulate = Color(0.07, 0.09, 0.13, 1)
+text = "Forest Bear"
+font_size = 43
+outline_size = 10
+
+[node name="ArborFabricator" type="Label3D" parent="Nameplates"]
+position = Vector3(7.4, 4.3, 0.2)
+billboard = 1
+pixel_size = 0.0062
+modulate = Color(1, 0.93, 0.62, 1)
+outline_modulate = Color(0.07, 0.09, 0.13, 1)
+text = "BOSS: Arbor Fabricator"
+font_size = 45
+outline_size = 11
+
 [node name="GargoyleSentry" type="Label3D" parent="Nameplates"]
-position = Vector3(-5.758420, 2.3700, 0.2)
+position = Vector3(14.8, 2.18, 0.2)
 billboard = 1
 pixel_size = 0.0058
 modulate = Color(0.69, 0.9, 1, 1)
@@ -108,7 +224,7 @@ font_size = 43
 outline_size = 10
 
 [node name="GargoyleMystic" type="Label3D" parent="Nameplates"]
-position = Vector3(-3.035489, 2.2900, 0.2)
+position = Vector3(18.4, 2.45, 0.2)
 billboard = 1
 pixel_size = 0.0058
 modulate = Color(0.69, 0.9, 1, 1)
@@ -118,7 +234,7 @@ font_size = 43
 outline_size = 10
 
 [node name="GargoyleSlayer" type="Label3D" parent="Nameplates"]
-position = Vector3(-0.129028, 2.3900, 0.2)
+position = Vector3(22.0, 2.3, 0.2)
 billboard = 1
 pixel_size = 0.0058
 modulate = Color(0.69, 0.9, 1, 1)
@@ -128,7 +244,7 @@ font_size = 43
 outline_size = 10
 
 [node name="GargoyleGoliath" type="Label3D" parent="Nameplates"]
-position = Vector3(3.133108, 2.9000, 0.2)
+position = Vector3(26.4, 2.9, 0.2)
 billboard = 1
 pixel_size = 0.0058
 modulate = Color(0.69, 0.9, 1, 1)
@@ -138,21 +254,11 @@ font_size = 43
 outline_size = 10
 
 [node name="StoneArchdemon" type="Label3D" parent="Nameplates"]
-position = Vector3(8.188891, 4.4500, 0.2)
+position = Vector3(32.2, 4.45, 0.2)
 billboard = 1
-pixel_size = 0.0058
+pixel_size = 0.0062
 modulate = Color(1, 0.93, 0.71, 1)
 outline_modulate = Color(0.07, 0.09, 0.13, 1)
-text = "Stone Archdemon"
-font_size = 43
-outline_size = 10
-
-[node name="ArborFabricator" type="Label3D" parent="Nameplates"]
-position = Vector3(13.072214, 4.3000, 0.2)
-billboard = 1
-pixel_size = 0.0058
-modulate = Color(1, 0.93, 0.71, 1)
-outline_modulate = Color(0.07, 0.09, 0.13, 1)
-text = "Arbor Fabricator"
-font_size = 43
-outline_size = 10
+text = "BOSS: Stone Archdemon"
+font_size = 45
+outline_size = 11
