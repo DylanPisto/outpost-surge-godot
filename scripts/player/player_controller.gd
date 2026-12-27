@@ -944,16 +944,19 @@ func _update_visual_rig(delta: float) -> void:
 		visual_root.rotation.y = _tempest_spin_angle
 	else:
 		var target_yaw: float = 0.0
+		var flags_rig: int = roundi(hero_motion_sample.z)
+		var is_dashing_rig: bool = (flags_rig & ANIM_DASHING) != 0 and state == State.NORMAL
 		if state == State.SLIDING and horiz_spd > 0.5:
 			_anim_backpedaling = false
 			_anim_strafe_mode = 0
 			_anim_rig.compute_idle_hip_lag(rotation.y, delta, false, true)
 			# Deadlock slide: legs follow momentum vector while upper body counter-rotates to crosshair
 			target_yaw = atan2(-right_spd, fwd_spd)
-		elif is_bulldozer_charging or is_shield_slamming:
+		elif is_dashing_rig or is_bulldozer_charging or is_shield_slamming:
 			_anim_backpedaling = false
 			_anim_strafe_mode = 0
 			_anim_rig.compute_idle_hip_lag(rotation.y, delta, false, true)
+			# Directional dash clips (dash_L, dash_R, dash_back, dash) keep hips aligned to target!
 			target_yaw = 0.0
 		elif dir_spd > 0.28:
 			_anim_rig.compute_idle_hip_lag(rotation.y, delta, false, true)
@@ -1001,20 +1004,22 @@ func _update_visual_rig(delta: float) -> void:
 	if fallback_slide:
 		target_pitch = 0.45
 	elif state == State.MANTLING:
-		target_pitch = -0.22
+		target_pitch = -0.10 if (_anim_player != null and _anim_player.has_animation("mantle")) else -0.22
 	elif is_bulldozer_charging:
 		# Abrams shoulder-charge forward bull lean
 		target_pitch = 0.26
 	elif is_phantom_slicing:
 		target_pitch = 0.22
 	elif state == State.SLIDING:
-		target_pitch = 0.08
+		target_pitch = 0.06
 	elif hero_id == 2 and is_smoke_mode:
 		target_pitch = maxf(target_pitch, 0.10)
 
 	var target_roll: float = clampf(-eff_right / ref_run, -1.2, 1.2) * bank_max + clampf(_smoothed_mouse_turn * 0.045, -0.055, 0.055) + _anim_rig.get_wall_kick_roll()
 	if state == State.SLIDING:
 		target_roll *= 1.35
+	elif (roundi(hero_motion_sample.z) & ANIM_DASHING) != 0:
+		target_roll *= 1.55
 
 	var tilt_alpha: float = 1.0 - exp(-15.0 * delta)
 	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, tilt_alpha)
@@ -1068,12 +1073,26 @@ func _step_hero_animation_clip(delta: float) -> void:
 	var vertical_speed: float = hero_motion_sample.y
 	_anim_ground_speed = lerpf(_anim_ground_speed, hero_motion_sample.x, 1.0 - exp(-18.0 * delta))
 
+	# Mantle vault-up clip
+	if state == State.MANTLING and _anim_player.has_animation("mantle"):
+		if _active_anim != "mantle":
+			_anim_rig.notify_transition(0.045)
+			_active_anim = "mantle"
+			_anim_player.speed_scale = 1.0
+			_anim_player.play("mantle", 0.0)
+			_anim_player.advance(0.0)
+		else:
+			_anim_player.advance(delta)
+		_anim_prev_vy = vertical_speed
+		return
+
 	# Hero signature full-body action clips (Abrams Shoulder Charge / Seismic Slam)
 	if hero_id == 0 and is_bulldozer_charging and _anim_player.has_animation("charge"):
 		if _active_anim != "charge" or not _anim_player.is_playing():
+			_anim_rig.notify_transition(0.045)
 			_active_anim = "charge"
 			_anim_player.speed_scale = 1.25
-			_anim_player.play("charge", 0.05)
+			_anim_player.play("charge", 0.0)
 			_anim_player.advance(delta)
 		else:
 			_anim_player.advance(delta)
@@ -1082,9 +1101,10 @@ func _step_hero_animation_clip(delta: float) -> void:
 
 	if hero_id == 0 and is_shield_slamming and _anim_player.has_animation("slam"):
 		if _active_anim != "slam":
+			_anim_rig.notify_transition(0.045)
 			_active_anim = "slam"
 			_anim_player.speed_scale = 1.0
-			_anim_player.play("slam", 0.05)
+			_anim_player.play("slam", 0.0)
 			_anim_player.advance(0.0)
 		else:
 			_anim_player.advance(delta)
@@ -1093,18 +1113,32 @@ func _step_hero_animation_clip(delta: float) -> void:
 
 	if (flags & ANIM_DASHING) != 0 and state == State.NORMAL and _anim_player.has_animation("dash"):
 		var phase: int = flags & ANIM_DASH_PHASE
-		if _active_anim != "dash":
+		var dash_clip: String = "dash"
+		var l_fwd: float = -_cached_local_vel.z
+		var l_right: float = _cached_local_vel.x
+		if l_fwd < -2.0 and absf(l_fwd) >= absf(l_right) and _anim_player.has_animation("dash_back"):
+			dash_clip = "dash_back"
+		elif l_right < -2.0 and absf(l_right) > absf(l_fwd) and _anim_player.has_animation("dash_L"):
+			dash_clip = "dash_L"
+		elif l_right > 2.0 and absf(l_right) > absf(l_fwd) and _anim_player.has_animation("dash_R"):
+			dash_clip = "dash_R"
+		if not _active_anim.begins_with("dash"):
+			_anim_rig.notify_transition(0.038)
 			_anim_player.speed_scale = 1.0
-			var dash_rate: float = (_anim_player.get_animation("dash").length - 0.03) / maxf(dash_duration, 0.01)
-			_anim_player.play("dash", 0.035, dash_rate)
+			var dash_rate: float = maxf(0.5, (_anim_player.get_animation(dash_clip).length - 0.02) / maxf(dash_duration, 0.01))
+			_anim_player.play(dash_clip, 0.0, dash_rate)
 			_anim_player.advance(0.0)
+			_active_anim = dash_clip
 		elif phase != _shown_dash_phase:
+			_anim_rig.notify_transition(0.038)
+			var dash_rate2: float = maxf(0.5, (_anim_player.get_animation(dash_clip).length - 0.02) / maxf(dash_duration, 0.01))
+			_anim_player.play(dash_clip, 0.0, dash_rate2)
 			_anim_player.seek(0.0, true)
 			_anim_player.advance(0.0)
+			_active_anim = dash_clip
 		else:
 			_anim_player.advance(delta)
 		_shown_dash_phase = phase
-		_active_anim = "dash"
 		_anim_prev_vy = vertical_speed
 		return
 
@@ -1112,9 +1146,10 @@ func _step_hero_animation_clip(delta: float) -> void:
 	if hero_id == 2 and (floating or (not grounded and state != State.SLIDING and vertical_speed <= 2.5)) and _anim_player.has_animation("fly"):
 		var fly_rate: float = lerpf(0.92, 1.25, clampf(_anim_ground_speed / 10.0, 0.0, 1.0))
 		if _active_anim != "fly" or not _anim_player.is_playing():
+			_anim_rig.notify_transition(0.085)
 			_active_anim = "fly"
 			_anim_player.speed_scale = fly_rate
-			_anim_player.play("fly", 0.16)
+			_anim_player.play("fly", 0.0)
 			_anim_player.advance(delta)
 		else:
 			_anim_player.speed_scale = lerpf(_anim_player.speed_scale, fly_rate, 1.0 - exp(-10.0 * delta))
@@ -1131,9 +1166,10 @@ func _step_hero_animation_clip(delta: float) -> void:
 		if vertical_speed < 0.0:
 			target_frac = lerpf(marks.y, marks.z - 0.012, clampf(-vertical_speed / maxf(0.1, _anim_launch_speed), 0.0, 1.0))
 		if _active_anim != "jump_air":
+			_anim_rig.notify_transition(0.055)
 			_anim_air_frac = target_frac
 			_anim_player.speed_scale = 1.0
-			_anim_player.play("jump", 0.07, 0.0)
+			_anim_player.play("jump", 0.0, 0.0)
 			_active_anim = "jump_air"
 		else:
 			_anim_air_frac = lerpf(_anim_air_frac, target_frac, 1.0 - exp(-16.0 * delta))
@@ -1146,8 +1182,9 @@ func _step_hero_animation_clip(delta: float) -> void:
 	# Skip jump_land skating completely when moving, holding WASD, sliding, blocking, or for weightless Aegis
 	var allow_land_clip: bool = hero_id != 2 and not move_intent and _anim_ground_speed <= 0.45 and state == State.NORMAL and not crouch_held and not is_blocking
 	if grounded and _active_anim == "jump_air" and allow_land_clip and _anim_player.has_animation("jump"):
+		_anim_rig.notify_transition(0.045)
 		_anim_player.speed_scale = 1.0
-		_anim_player.play("jump", 0.05, 1.0)
+		_anim_player.play("jump", 0.0, 1.0)
 		var contact: float = JUMP_MARKS[clampi(hero_id, 0, JUMP_MARKS.size() - 1)].z
 		_anim_player.seek(contact * _anim_player.get_animation("jump").length, true)
 		_anim_player.advance(0.0)
@@ -1162,7 +1199,8 @@ func _step_hero_animation_clip(delta: float) -> void:
 	var hero_speed: float = float(hero.get("speed_mult", 1.0))
 	var run_ref: float = maxf(run_speed * hero_speed, 0.01)
 	var hero_run_rate: float = float(hero.get("run_cycle_rate", BASE_RUN_CYCLE_RATE))
-	var was_loco: bool = _active_anim in ["run", "strafe_L", "strafe_R", "run_back"]
+	var loco_clips: Array[String] = ["run", "strafe_L", "strafe_R", "run_back"]
+	var was_loco: bool = _active_anim in loco_clips
 	var moving: bool = move_intent or _anim_ground_speed > (0.22 if was_loco else 0.34)
 
 	# Standard grounded locomotion is ALWAYS running whenever moving (never walk or crouch_walk).
@@ -1199,34 +1237,48 @@ func _step_hero_animation_clip(delta: float) -> void:
 			pace = 1.0
 		else:
 			if _active_anim != "idle":
+				_anim_rig.notify_transition(0.09)
 				_active_anim = "idle"
 				_anim_player.speed_scale = 1.0
 				if _anim_player.has_animation("walk"):
-					_anim_player.play("walk", 0.14)
+					_anim_player.play("walk", 0.0)
 					_anim_player.seek(0.0, true)
 					_anim_player.pause()
 					_anim_player.advance(0.0)
 			return
 
 	if _active_anim != desired or not _anim_player.is_playing():
-		var leaving_dash: bool = _active_anim == "dash" or _active_anim == "charge" or _active_anim == "slam"
+		# Capture normalized gait phase when transitioning between grounded locomotion clips!
+		var sync_phase: float = -1.0
+		if was_loco and (desired in loco_clips) and _anim_player.has_animation(_active_anim):
+			var old_len: float = maxf(0.01, _anim_player.get_animation(_active_anim).length)
+			sync_phase = fposmod(_anim_player.current_animation_position / old_len, 1.0)
+
+		var leaving_fast: bool = _active_anim.begins_with("dash") or _active_anim == "charge" or _active_anim == "slam" or _active_anim == "mantle"
+		var half_life: float = 0.065
+		if leaving_fast:
+			half_life = 0.045
+		elif desired == "slide":
+			half_life = 0.042 if hero_id == 1 else (0.052 if hero_id == 2 else 0.060)
+		elif desired in loco_clips:
+			half_life = 0.055 if was_loco else 0.065
+		elif desired == "heavy_block":
+			half_life = 0.050
+		elif desired == "crouch":
+			half_life = 0.075
+		elif desired == "idle":
+			half_life = 0.090
+		_anim_rig.notify_transition(half_life)
+
 		_active_anim = desired
 		_anim_player.speed_scale = pace
-		var blend_time: float = 0.12
-		if leaving_dash:
-			blend_time = 0.05
-		elif desired == "slide":
-			blend_time = 0.055 if hero_id == 1 else (0.075 if hero_id == 2 else 0.095)
-		elif desired in ["run", "strafe_L", "strafe_R", "run_back"]:
-			blend_time = 0.085
-		elif desired == "heavy_block":
-			blend_time = 0.08
-		elif desired == "crouch":
-			blend_time = 0.12
-		elif desired == "idle":
-			blend_time = 0.16
-		_anim_player.play(desired, blend_time, 1.0, pace < 0.0)
-		_anim_player.advance(delta)
+		_anim_player.play(desired, 0.0, 1.0, pace < 0.0)
+		if sync_phase >= 0.0:
+			var new_len: float = _anim_player.get_animation(desired).length
+			_anim_player.seek(sync_phase * new_len, true)
+			_anim_player.advance(0.0)
+		else:
+			_anim_player.advance(delta)
 	else:
 		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, pace, 1.0 - exp(-15.0 * delta))
 		_anim_player.advance(delta)
@@ -1304,6 +1356,7 @@ func _physics_process(delta: float) -> void:
 			var impact_vy: float = maxf(absf(velocity.y), _prev_air_vy)
 			_land_dip = clampf(impact_vy * 0.014 * dip_mult, 0.0, 0.24)
 			_visual_land_offset = clampf(impact_vy * 0.011 * dip_mult, 0.0, 0.16)
+			_anim_rig.trigger_land_impact(impact_vy, dip_mult)
 	else:
 		_prev_air_vy = maxf(0.0, -velocity.y)
 		_coyote_timer = maxf(0.0, _coyote_timer - delta)
@@ -2301,6 +2354,8 @@ func _client_remote_projectile_rpc(muzzle: Vector3, dir: Vector3, p_speed: float
 		return
 	if multiplayer.get_unique_id() == shooter_id or multiplayer.is_server():
 		return
+	_left_crossbow_next = not _left_crossbow_next
+	_anim_rig.trigger_recoil(_left_crossbow_next if hero_id == 1 else false)
 	_spawn_combat_projectile(muzzle, dir, p_speed, 0.0, p_col, shooter_id, false)
 
 func _server_notify_projectile_hit(attacker_peer: int, is_crit: bool) -> void:
