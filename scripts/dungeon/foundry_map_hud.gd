@@ -9,6 +9,7 @@ var _visited_ids: Array[int] = []
 var _room_cleared: bool = false
 var _active_boons: Array[String] = []
 var _status_line: String = ""
+var _run_scrap: int = 0
 var _run_active: bool = false
 var _expanded: bool = false
 
@@ -30,7 +31,8 @@ func set_run_state(
 	visited_ids: Array[int],
 	room_cleared: bool,
 	boons: Array[String],
-	status_line: String
+	status_line: String,
+	scrap: int = 0
 ) -> void:
 	_run_active = active
 	_graph = graph
@@ -39,6 +41,7 @@ func set_run_state(
 	_room_cleared = room_cleared
 	_active_boons = boons.duplicate()
 	_status_line = status_line
+	_run_scrap = scrap
 	visible = active
 	if not active:
 		_expanded = false
@@ -75,19 +78,20 @@ class _MapCanvas extends Control:
 		var cur_type: int = int(cur_nd.get("type", 0))
 
 		# Always show compact Cyberpunk Foundry run tracker in top-right
-		var card_w: float = 340.0
-		var card_h: float = 96.0 + float(mini(owner_hud._active_boons.size(), 5)) * 16.0
+		var card_w: float = 365.0
+		var card_h: float = 112.0 + float(mini(owner_hud._active_boons.size(), 5)) * 16.0
 		var card_pos: Vector2 = Vector2(vp.x - card_w - 18.0, 18.0)
-		draw_rect(Rect2(card_pos, Vector2(card_w, card_h)), Color(0.05, 0.08, 0.12, 0.82), true)
+		draw_rect(Rect2(card_pos, Vector2(card_w, card_h)), Color(0.05, 0.08, 0.12, 0.84), true)
 		draw_rect(Rect2(card_pos, Vector2(card_w, card_h)), Color(0.14, 0.86, 1.0, 0.78), false, 2.0)
 		draw_rect(Rect2(card_pos, Vector2(card_w, 4.0)), Color(1.0, 0.56, 0.14, 0.95), true)
 
 		draw_string(font, card_pos + Vector2(12.0, 24.0), "ELECTRIC FOUNDRY  ·  FLOOR %d / %d" % [cur_fl + 1, FoundryRouteGraph.TOTAL_FLOORS], HORIZONTAL_ALIGNMENT_LEFT, card_w - 24.0, 14, Color(0.32, 0.94, 1.0))
 		draw_string(font, card_pos + Vector2(12.0, 44.0), str(cur_nd.get("subtitle", "")), HORIZONTAL_ALIGNMENT_LEFT, card_w - 24.0, 13, FoundryRouteGraph.type_color(cur_type))
 		draw_string(font, card_pos + Vector2(12.0, 62.0), owner_hud._status_line, HORIZONTAL_ALIGNMENT_LEFT, card_w - 24.0, 12, Color(0.95, 0.86, 0.62))
-		draw_string(font, card_pos + Vector2(12.0, 80.0), "[M] ROUTE MAP  ·  SEED #%d  ·  [BACKSPACE] EXIT" % g.run_seed, HORIZONTAL_ALIGNMENT_LEFT, card_w - 24.0, 11, Color(0.68, 0.78, 0.86))
+		draw_string(font, card_pos + Vector2(12.0, 80.0), "SCRAP: %d   ·   SEED #%d" % [owner_hud._run_scrap, g.run_seed], HORIZONTAL_ALIGNMENT_LEFT, card_w - 24.0, 12, Color(0.98, 0.54, 1.0))
+		draw_string(font, card_pos + Vector2(12.0, 96.0), "[M] ROUTE MAP  ·  [BACKSPACE] EXIT TO GYM", HORIZONTAL_ALIGNMENT_LEFT, card_w - 24.0, 11, Color(0.68, 0.78, 0.86))
 
-		var by: float = 98.0
+		var by: float = 114.0
 		for i: int in range(mini(owner_hud._active_boons.size(), 5)):
 			draw_string(font, card_pos + Vector2(14.0, by), "+ " + owner_hud._active_boons[i], HORIZONTAL_ALIGNMENT_LEFT, card_w - 28.0, 11, Color(0.45, 0.98, 0.68))
 			by += 16.0
@@ -98,13 +102,13 @@ class _MapCanvas extends Control:
 			return
 
 		# Full Slay-the-Spire Procedural Route Map overlay ([M])
-		var panel_w: float = minf(620.0, vp.x - 80.0)
+		var panel_w: float = minf(660.0, vp.x - 60.0)
 		var panel_h: float = minf(540.0, vp.y - 80.0)
 		var panel_rect: Rect2 = Rect2((vp.x - panel_w) * 0.5, (vp.y - panel_h) * 0.5, panel_w, panel_h)
 		draw_rect(panel_rect, Color(0.04, 0.06, 0.10, 0.92), true)
 		draw_rect(panel_rect, Color(0.14, 0.88, 1.0, 0.90), false, 2.5)
-		draw_string(font, panel_rect.position + Vector2(20.0, 30.0), "THE ELECTRIC TALLOW FOUNDRY — PROCEDURAL ROUTE MAP (SEED #%d)" % g.run_seed, HORIZONTAL_ALIGNMENT_LEFT, panel_w - 40.0, 15, Color(0.32, 0.95, 1.0))
-		draw_string(font, panel_rect.position + Vector2(20.0, 50.0), "Clear each lane to unlock its branching Cyber-Foundry exit gates  ·  Press [M] to close", HORIZONTAL_ALIGNMENT_LEFT, panel_w - 40.0, 12, Color(0.80, 0.86, 0.92))
+		draw_string(font, panel_rect.position + Vector2(20.0, 30.0), "THE ELECTRIC TALLOW FOUNDRY — ROUTE MAP (SEED #%d · SCRAP: %d)" % [g.run_seed, owner_hud._run_scrap], HORIZONTAL_ALIGNMENT_LEFT, panel_w - 40.0, 15, Color(0.32, 0.95, 1.0))
+		draw_string(font, panel_rect.position + Vector2(20.0, 50.0), "Clear lanes to earn Scrap, visit Safe Area Shops, and route to Candle-Weaver  ·  [M] close", HORIZONTAL_ALIGNMENT_LEFT, panel_w - 40.0, 12, Color(0.80, 0.86, 0.92))
 
 		var dag_rect: Rect2 = Rect2(panel_rect.position + Vector2(36.0, 68.0), Vector2(panel_w - 72.0, panel_h - 116.0))
 		_draw_dag(g, owner_hud, dag_rect, true, font)
@@ -115,16 +119,17 @@ class _MapCanvas extends Control:
 			FoundryRouteGraph.NodeType.COMBAT,
 			FoundryRouteGraph.NodeType.PARKOUR,
 			FoundryRouteGraph.NodeType.ELITE,
+			FoundryRouteGraph.NodeType.SHOP,
 			FoundryRouteGraph.NodeType.REST,
 			FoundryRouteGraph.NodeType.TREASURE,
 			FoundryRouteGraph.NodeType.BOSS,
 		]
-		var lx: float = panel_rect.position.x + 22.0
+		var lx: float = panel_rect.position.x + 18.0
 		for lt: int in legend_types:
 			var col: Color = FoundryRouteGraph.type_color(lt)
-			draw_circle(Vector2(lx + 6.0, leg_y - 4.0), 5.0, col)
-			draw_string(font, Vector2(lx + 16.0, leg_y), FoundryRouteGraph.type_label(lt), HORIZONTAL_ALIGNMENT_LEFT, 82.0, 11, col)
-			lx += 94.0
+			draw_circle(Vector2(lx + 5.0, leg_y - 4.0), 5.0, col)
+			draw_string(font, Vector2(lx + 14.0, leg_y), FoundryRouteGraph.type_label(lt), HORIZONTAL_ALIGNMENT_LEFT, 76.0, 10, col)
+			lx += 88.0
 
 	func _draw_dag(g: FoundryRouteGraph, owner_hud: FoundryMapHud, area: Rect2, detailed: bool, font: Font) -> void:
 		if not detailed:

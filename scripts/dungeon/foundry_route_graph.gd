@@ -11,6 +11,7 @@ enum NodeType {
 	ELITE,
 	REST,
 	TREASURE,
+	SHOP,
 	BOSS,
 }
 
@@ -31,6 +32,7 @@ static func type_label(t: int) -> String:
 		NodeType.ELITE: return "ELITE"
 		NodeType.REST: return "COOLANT"
 		NodeType.TREASURE: return "VAULT"
+		NodeType.SHOP: return "SHOP BAY"
 		NodeType.BOSS: return "BOSS"
 	return "ROOM"
 
@@ -42,6 +44,7 @@ static func type_short(t: int) -> String:
 		NodeType.ELITE: return "ELT"
 		NodeType.REST: return "RST"
 		NodeType.TREASURE: return "VLT"
+		NodeType.SHOP: return "SHP"
 		NodeType.BOSS: return "BOSS"
 	return "?"
 
@@ -53,6 +56,7 @@ static func type_color(t: int) -> Color:
 		NodeType.ELITE: return Color(1.0, 0.24, 0.30)
 		NodeType.REST: return Color(0.24, 0.95, 0.55)
 		NodeType.TREASURE: return Color(1.0, 0.84, 0.22)
+		NodeType.SHOP: return Color(0.95, 0.42, 0.98)
 		NodeType.BOSS: return Color(1.0, 0.38, 0.08)
 	return Color.WHITE
 
@@ -69,7 +73,9 @@ static func room_subtitle(t: int, variant: int) -> String:
 		NodeType.REST:
 			return "COOLANT BAY (FULL HEAL + FORGE)"
 		NodeType.TREASURE:
-			return "SMELTING VAULT (FREE RELIC)"
+			return "SMELTING VAULT (SCRAP + RELIC)"
+		NodeType.SHOP:
+			return "SAFE AREA — CYBER-FOUNDRY SHOP"
 		NodeType.BOSS:
 			return "MOLTEN CRUCIBLE — CANDLE-WEAVER"
 	return "FOUNDRY LANE"
@@ -130,10 +136,12 @@ func _build() -> void:
 
 	# Guarantee pacing invariants (Slay the Spire feel):
 	# - At least 1 PARKOUR conduit on Floor 1..3
+	# - At least 1 SHOP Safe Area on Floor 2..4 (spend Scrap along the lanes!)
 	# - At least 1 TREASURE vault on Floor 2..4
 	# - At least 1 ELITE on Floor 2..4
 	# - Floor 5 (pre-boss) ALWAYS has at least 1 REST Coolant Bay and 1 non-REST risk option
 	_ensure_floor_type_in_range(1, 3, NodeType.PARKOUR, rng)
+	_ensure_floor_type_in_range(2, 4, NodeType.SHOP, rng)
 	_ensure_floor_type_in_range(2, 4, NodeType.TREASURE, rng)
 	_ensure_floor_type_in_range(2, 4, NodeType.ELITE, rng)
 	_enforce_pre_boss_floor(rng)
@@ -208,13 +216,14 @@ func _build() -> void:
 				p_exits.append(tid)
 			in_degree[tid] = 1
 
-		# Avoid consecutive REST -> REST edges for better pacing
+		# Avoid consecutive REST -> REST or SHOP -> SHOP edges for crisp pacing
 		for cid_v: Variant in cur_ids:
 			var cn: Dictionary = nodes[int(cid_v)] as Dictionary
-			if int(cn["type"]) == NodeType.REST:
+			var ctype: int = int(cn["type"])
+			if ctype == NodeType.REST or ctype == NodeType.SHOP:
 				for tid_v: Variant in (cn["next"] as Array):
 					var tn: Dictionary = nodes[int(tid_v)] as Dictionary
-					if int(tn["type"]) == NodeType.REST and int(tn["floor"]) < TOTAL_FLOORS - 2:
+					if int(tn["type"]) == ctype and int(tn["floor"]) < TOTAL_FLOORS - 2:
 						tn["type"] = NodeType.COMBAT
 						tn["subtitle"] = room_subtitle(NodeType.COMBAT, int(tn["variant"]))
 
@@ -239,17 +248,22 @@ func _pick_node_type(fl: int, _col: int, rng: RandomNumberGenerator) -> int:
 	if fl == 1:
 		return NodeType.PARKOUR if rng.randf() < 0.35 else NodeType.COMBAT
 	if fl == TOTAL_FLOORS - 2:
-		return NodeType.REST if rng.randf() < 0.5 else NodeType.ELITE
+		var pre_r: float = rng.randf()
+		if pre_r < 0.42: return NodeType.REST
+		if pre_r < 0.72: return NodeType.SHOP
+		return NodeType.ELITE
 	var r: float = rng.randf()
 	if fl == 2:
-		if r < 0.42: return NodeType.COMBAT
-		if r < 0.68: return NodeType.PARKOUR
-		if r < 0.86: return NodeType.ELITE
+		if r < 0.36: return NodeType.COMBAT
+		if r < 0.58: return NodeType.PARKOUR
+		if r < 0.76: return NodeType.SHOP
+		if r < 0.90: return NodeType.ELITE
 		return NodeType.TREASURE
-	if r < 0.34: return NodeType.COMBAT
-	if r < 0.54: return NodeType.PARKOUR
-	if r < 0.74: return NodeType.ELITE
-	if r < 0.88: return NodeType.REST
+	if r < 0.30: return NodeType.COMBAT
+	if r < 0.48: return NodeType.PARKOUR
+	if r < 0.66: return NodeType.ELITE
+	if r < 0.80: return NodeType.SHOP
+	if r < 0.92: return NodeType.REST
 	return NodeType.TREASURE
 
 func _ensure_floor_type_in_range(min_fl: int, max_fl: int, wanted: int, rng: RandomNumberGenerator) -> void:
@@ -257,9 +271,20 @@ func _ensure_floor_type_in_range(min_fl: int, max_fl: int, wanted: int, rng: Ran
 		for nid_v: Variant in (floors[fl] as Array):
 			if int((nodes[int(nid_v)] as Dictionary)["type"]) == wanted:
 				return
-	var pick_fl: int = rng.randi_range(min_fl, max_fl)
-	var f_arr: Array = floors[pick_fl] as Array
-	var target_id: int = int(f_arr[rng.randi_range(0, f_arr.size() - 1)])
+	# Pick a candidate node that isn't already a unique special type if possible
+	var candidates: Array[int] = []
+	for fl: int in range(min_fl, max_fl + 1):
+		for nid_v: Variant in (floors[fl] as Array):
+			var t: int = int((nodes[int(nid_v)] as Dictionary)["type"])
+			if t == NodeType.COMBAT or t == NodeType.REST:
+				candidates.append(int(nid_v))
+	var target_id: int = 0
+	if not candidates.is_empty():
+		target_id = candidates[rng.randi_range(0, candidates.size() - 1)]
+	else:
+		var pick_fl: int = rng.randi_range(min_fl, max_fl)
+		var f_arr: Array = floors[pick_fl] as Array
+		target_id = int(f_arr[rng.randi_range(0, f_arr.size() - 1)])
 	var nd: Dictionary = nodes[target_id] as Dictionary
 	nd["type"] = wanted
 	nd["subtitle"] = room_subtitle(wanted, int(nd["variant"]))

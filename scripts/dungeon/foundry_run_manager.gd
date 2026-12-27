@@ -7,6 +7,9 @@ const DUNGEON_ORIGIN: Vector3 = Vector3(0.0, 0.0, -140.0)
 const GYM_PORTAL_POS: Vector3 = Vector3(-20.0, 0.0, -28.0)
 const GYM_RETURN_POS: Vector3 = Vector3(0.0, 0.3, 6.0)
 
+const STARTING_SCRAP: int = 40
+const SHOP_REROLL_COST: int = 25
+
 const BOON_POOL: Array[Dictionary] = [
 	{"kind": "damage", "title": "OVERCLOCKED BARRELS", "desc": "+20% WEAPON DMG", "color": Color(1.0, 0.48, 0.14)},
 	{"kind": "speed_stamina", "title": "TESLA THRUSTERS", "desc": "+12% SPEED & +1 STAMINA", "color": Color(0.14, 0.92, 1.0)},
@@ -15,8 +18,17 @@ const BOON_POOL: Array[Dictionary] = [
 	{"kind": "overcharge", "title": "CAPACITOR OVERCHARGE", "desc": "+15% DMG & +8% SPEED", "color": Color(0.74, 0.38, 1.0)},
 ]
 
+const SHOP_CATALOG: Array[Dictionary] = [
+	{"kind": "damage", "title": "VOLT OVERCLOCK", "desc": "+20% WEAPON DMG", "cost": 50, "color": Color(1.0, 0.48, 0.14)},
+	{"kind": "speed_stamina", "title": "KINETIC SERVOS", "desc": "+12% SPEED & +1 STAMINA", "cost": 55, "color": Color(0.14, 0.92, 1.0)},
+	{"kind": "plating", "title": "TITANIUM PLATING", "desc": "+40 MAX HP & HEAL", "cost": 45, "color": Color(0.95, 0.80, 0.22)},
+	{"kind": "coolant", "title": "COOLANT CANISTER", "desc": "HEAL 65% + 60 SHIELD", "cost": 30, "color": Color(0.22, 0.96, 0.56)},
+	{"kind": "overcharge", "title": "SUPERCAPACITOR CORE", "desc": "+15% DMG & +8% SPEED", "cost": 65, "color": Color(0.95, 0.42, 0.98)},
+]
+
 var run_active: bool = false
 var run_seed: int = 0
+var run_scrap: int = 0
 var graph: FoundryRouteGraph = null
 var current_node_id: int = 0
 var visited_ids: Array[int] = []
@@ -38,6 +50,9 @@ var _spawning: bool = false
 var _transition_lock: float = 0.0
 var _boon_claimed_this_room: bool = false
 var _last_alive_count: int = -1
+var _shop_slots: Array[Dictionary] = []
+var _shop_reroll_seq: int = 0
+var _shop_buy_cd: float = 0.0
 var _molten_tick_cd: Dictionary = {} # peer_id -> cooldown
 
 func _ready() -> void:
@@ -170,9 +185,12 @@ func _client_start_run_rpc(seed_val: int) -> void:
 	_clear_dungeon_nodes()
 	run_active = true
 	run_seed = seed_val
+	run_scrap = STARTING_SCRAP
 	boss_defeated = false
 	active_boons.clear()
 	visited_ids.clear()
+	_shop_slots.clear()
+	_shop_reroll_seq = 0
 	_molten_tick_cd.clear()
 	graph = FoundryRouteGraph.generate(seed_val)
 	current_node_id = graph.start_id
@@ -206,9 +224,11 @@ func stop_run(return_players_to_gym: bool = true) -> void:
 @rpc("authority", "call_local", "reliable")
 func _client_stop_run_rpc(return_players_to_gym: bool) -> void:
 	run_active = false
+	run_scrap = 0
 	room_cleared = false
 	boss_defeated = false
 	_spawning = false
+	_shop_slots.clear()
 	_transition_lock = 0.8
 	_clear_dungeon_nodes()
 	if _is_server_or_solo():
@@ -321,10 +341,21 @@ func _on_rest_pad_entered(body: Node3D) -> void:
 func _begin_room_encounter(nd: Dictionary) -> void:
 	var ntype: int = int(nd["type"])
 	var fl: int = int(nd["floor"])
+	_last_alive_count = -1
+	_shop_slots.clear()
+	_shop_reroll_seq = 0
 	if ntype == FoundryRouteGraph.NodeType.START:
 		_mark_room_cleared(false)
 		return
-	if ntype == FoundryRouteGraph.NodeType.REST or ntype == FoundryRouteGraph.NodeType.TREASURE:
+	if ntype == FoundryRouteGraph.NodeType.SHOP:
+		_mark_room_cleared(false)
+		_spawn_shop_kiosks_synced(0)
+		return
+	if ntype == FoundryRouteGraph.NodeType.TREASURE:
+		_grant_scrap(75)
+		_mark_room_cleared(true)
+		return
+	if ntype == FoundryRouteGraph.NodeType.REST:
 		_mark_room_cleared(true)
 		return
 
@@ -359,6 +390,7 @@ func _begin_room_encounter(nd: Dictionary) -> void:
 		var world_p: Vector3 = Vector3(local_p.x, local_p.y + 0.05, _current_room_z + local_p.z)
 		_spawn_foundry_enemy(kind, world_p, hp_scale, dmg_scale)
 	_spawning = false
+	_last_alive_count = alive_enemies().size()
 	_sync_hud()
 
 func _build_foundry_squad(ntype: int, fl: int) -> Array[int]:
@@ -421,27 +453,47 @@ func alive_enemies() -> Array[FoundryEnemy]:
 func _physics_process(delta: float) -> void:
 	if _transition_lock > 0.0:
 		_transition_lock = maxf(0.0, _transition_lock - delta)
+	if _shop_buy_cd > 0.0:
+		_shop_buy_cd = maxf(0.0, _shop_buy_cd - delta)
 	if not run_active or not _is_server_or_solo():
 		return
 
 	# Molten smelting channel hazard tick
 	_tick_molten_hazards(delta)
 
-	# Live enemy count HUD refresh + room clear check
+	# Live enemy count HUD refresh + kill Scrap + room clear check
 	var alive_n: int = alive_enemies().size()
 	if not room_cleared and not _spawning:
+		if _last_alive_count >= 0 and alive_n < _last_alive_count:
+			_grant_scrap((_last_alive_count - alive_n) * 15)
 		if alive_n != _last_alive_count:
 			_last_alive_count = alive_n
 			_sync_hud()
 		if alive_n == 0:
 			var nd: Dictionary = graph.get_node_data(current_node_id)
-			var is_boss: bool = int(nd.get("type", 0)) == FoundryRouteGraph.NodeType.BOSS
-			if is_boss:
+			var ntype: int = int(nd.get("type", 0))
+			if ntype == FoundryRouteGraph.NodeType.BOSS:
 				boss_defeated = true
 				_mark_room_cleared(false)
 				_spawn_boss_victory_portals()
 			else:
+				var clear_bonus: int = 80 if ntype == FoundryRouteGraph.NodeType.ELITE else (50 if ntype == FoundryRouteGraph.NodeType.PARKOUR else 40)
+				_grant_scrap(clear_bonus)
 				_mark_room_cleared(true)
+
+func _grant_scrap(amount: int) -> void:
+	if not _is_server_or_solo() or amount == 0:
+		return
+	var next_scrap: int = maxi(0, run_scrap + amount)
+	if multiplayer.has_multiplayer_peer():
+		_client_set_scrap_rpc.rpc(next_scrap)
+	else:
+		_client_set_scrap_rpc(next_scrap)
+
+@rpc("authority", "call_local", "reliable")
+func _client_set_scrap_rpc(val: int) -> void:
+	run_scrap = maxi(0, val)
+	_sync_hud()
 
 func _tick_molten_hazards(delta: float) -> void:
 	for k: Variant in _molten_tick_cd.keys():
@@ -483,6 +535,195 @@ func _client_mark_cleared_rpc(spawn_boons: bool) -> void:
 	if spawn_boons and not _boon_claimed_this_room:
 		_spawn_boon_pedestals()
 	_sync_hud()
+
+func _spawn_shop_kiosks_synced(reroll_idx: int) -> void:
+	if multiplayer.has_multiplayer_peer():
+		_client_spawn_shop_kiosks_rpc.rpc(reroll_idx)
+	else:
+		_client_spawn_shop_kiosks_rpc(reroll_idx)
+
+@rpc("authority", "call_local", "reliable")
+func _client_spawn_shop_kiosks_rpc(reroll_idx: int) -> void:
+	_clear_boon_pedestals()
+	_shop_slots.clear()
+	_shop_reroll_seq = reroll_idx
+	var anchors: Array = _current_room.get("shop_anchors", []) as Array
+	if anchors.is_empty():
+		return
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = run_seed + current_node_id * 173 + reroll_idx * 997
+	var pool: Array[Dictionary] = SHOP_CATALOG.duplicate()
+	var picks: Array[Dictionary] = []
+	for _i: int in range(mini(anchors.size(), pool.size())):
+		var idx: int = rng.randi_range(0, pool.size() - 1)
+		picks.append(pool[idx])
+		pool.remove_at(idx)
+
+	for i: int in range(picks.size()):
+		var item: Dictionary = picks[i]
+		var loc: Vector3 = anchors[i] as Vector3
+		var wpos: Vector3 = Vector3(loc.x, loc.y, _current_room_z + loc.z)
+		var col: Color = item["color"] as Color
+		var cost: int = int(item["cost"])
+
+		var ped: Node3D = Node3D.new()
+		ped.name = "ShopKiosk_%d" % i
+		ped.position = wpos
+		_boons_container.add_child(ped)
+
+		var mat_glow: StandardMaterial3D = StandardMaterial3D.new()
+		mat_glow.albedo_color = col
+		mat_glow.emission_enabled = true
+		mat_glow.emission = col
+		mat_glow.emission_energy_multiplier = 2.4
+
+		var base_box: CSGBox3D = CSGBox3D.new()
+		base_box.size = Vector3(2.2, 0.16, 2.2)
+		base_box.position = Vector3(0.0, 0.08, 0.0)
+		base_box.material = mat_glow
+		ped.add_child(base_box)
+
+		var holo: CSGBox3D = CSGBox3D.new()
+		holo.size = Vector3(0.8, 0.8, 0.8)
+		holo.position = Vector3(0.0, 1.35, 0.0)
+		holo.rotation_degrees = Vector3(22.0, 45.0, 22.0)
+		holo.material = mat_glow
+		ped.add_child(holo)
+
+		var lbl: Label3D = Label3D.new()
+		lbl.text = "%s\n%s\n[%d SCRAP — STEP TO BUY]" % [str(item["title"]), str(item["desc"]), cost]
+		lbl.position = Vector3(0.0, 2.6, 0.0)
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 28
+		lbl.modulate = col
+		ped.add_child(lbl)
+
+		var area: Area3D = Area3D.new()
+		area.position = Vector3(0.0, 1.1, 0.0)
+		area.collision_mask = 2
+		var cs: CollisionShape3D = CollisionShape3D.new()
+		var sh: BoxShape3D = BoxShape3D.new()
+		sh.size = Vector3(2.2, 2.2, 2.2)
+		cs.shape = sh
+		area.add_child(cs)
+		area.body_entered.connect(_on_shop_slot_entered.bind(i))
+		ped.add_child(area)
+
+		_shop_slots.append({
+			"kind": str(item["kind"]),
+			"title": str(item["title"]),
+			"desc": str(item["desc"]),
+			"cost": cost,
+			"sold": false,
+			"holo": holo,
+			"label": lbl,
+		})
+
+	# Re-Roll Stock Terminal on right flank of the Safe Bay
+	var reroll_loc: Vector3 = _current_room.get("reroll_anchor", Vector3.ZERO) as Vector3
+	if reroll_loc != Vector3.ZERO:
+		var rpos: Vector3 = Vector3(reroll_loc.x, reroll_loc.y, _current_room_z + reroll_loc.z)
+		var rnode: Node3D = Node3D.new()
+		rnode.name = "ShopRerollTerminal"
+		rnode.position = rpos
+		_boons_container.add_child(rnode)
+
+		var rmat: StandardMaterial3D = StandardMaterial3D.new()
+		rmat.albedo_color = Color(0.95, 0.42, 0.98)
+		rmat.emission_enabled = true
+		rmat.emission = Color(0.95, 0.42, 0.98)
+		rmat.emission_energy_multiplier = 2.4
+
+		var rbase: CSGBox3D = CSGBox3D.new()
+		rbase.size = Vector3(2.4, 0.16, 2.4)
+		rbase.position = Vector3(0.0, 0.08, 0.0)
+		rbase.material = rmat
+		rnode.add_child(rbase)
+
+		var rlbl: Label3D = Label3D.new()
+		rlbl.text = "RE-ROLL SHOP STOCK\n[%d SCRAP — STEP TO REFRESH]" % SHOP_REROLL_COST
+		rlbl.position = Vector3(0.0, 2.3, 0.0)
+		rlbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		rlbl.font_size = 28
+		rlbl.modulate = Color(0.98, 0.56, 1.0)
+		rnode.add_child(rlbl)
+
+		var rarea: Area3D = Area3D.new()
+		rarea.position = Vector3(0.0, 1.1, 0.0)
+		rarea.collision_mask = 2
+		var rcs: CollisionShape3D = CollisionShape3D.new()
+		var rsh: BoxShape3D = BoxShape3D.new()
+		rsh.size = Vector3(2.4, 2.2, 2.4)
+		rcs.shape = rsh
+		rarea.add_child(rcs)
+		rarea.body_entered.connect(_on_shop_reroll_entered)
+		rnode.add_child(rarea)
+
+func _on_shop_slot_entered(body: Node3D, slot_idx: int) -> void:
+	if not _is_server_or_solo() or _shop_buy_cd > 0.0:
+		return
+	if not (body is PlayerController):
+		return
+	buy_shop_slot(slot_idx)
+
+func buy_shop_slot(slot_idx: int) -> bool:
+	if not _is_server_or_solo() or slot_idx < 0 or slot_idx >= _shop_slots.size():
+		return false
+	var slot: Dictionary = _shop_slots[slot_idx]
+	if bool(slot.get("sold", false)):
+		return false
+	var cost: int = int(slot.get("cost", 50))
+	if run_scrap < cost:
+		for p: PlayerController in _all_players():
+			if p.is_multiplayer_authority():
+				p._trigger_callout("NEED %d SCRAP (HAVE %d)" % [cost, run_scrap])
+		return false
+	_shop_buy_cd = 0.45
+	_grant_scrap(-cost)
+	var summary: String = "%s (%s)" % [str(slot["title"]), str(slot["desc"])]
+	for p: PlayerController in _all_players():
+		p.apply_run_boon(str(slot["kind"]), summary)
+	if multiplayer.has_multiplayer_peer():
+		_client_shop_slot_sold_rpc.rpc(slot_idx, summary)
+	else:
+		_client_shop_slot_sold_rpc(slot_idx, summary)
+	return true
+
+@rpc("authority", "call_local", "reliable")
+func _client_shop_slot_sold_rpc(slot_idx: int, summary: String) -> void:
+	if slot_idx >= 0 and slot_idx < _shop_slots.size():
+		var slot: Dictionary = _shop_slots[slot_idx]
+		slot["sold"] = true
+		var holo: Node3D = slot.get("holo", null) as Node3D
+		if holo != null and is_instance_valid(holo):
+			holo.visible = false
+		var lbl: Label3D = slot.get("label", null) as Label3D
+		if lbl != null and is_instance_valid(lbl):
+			lbl.text = "%s\n[SOLD OUT]" % str(slot["title"])
+			lbl.modulate = Color(0.50, 0.54, 0.60)
+	active_boons.append(summary)
+	_sync_hud()
+
+func _on_shop_reroll_entered(body: Node3D) -> void:
+	if not _is_server_or_solo() or _shop_buy_cd > 0.0:
+		return
+	if not (body is PlayerController):
+		return
+	reroll_shop()
+
+func reroll_shop() -> bool:
+	if not _is_server_or_solo() or _shop_slots.is_empty():
+		return false
+	if run_scrap < SHOP_REROLL_COST:
+		for p: PlayerController in _all_players():
+			if p.is_multiplayer_authority():
+				p._trigger_callout("NEED %d SCRAP TO RE-ROLL" % SHOP_REROLL_COST)
+		return false
+	_shop_buy_cd = 0.55
+	_grant_scrap(-SHOP_REROLL_COST)
+	_spawn_shop_kiosks_synced(_shop_reroll_seq + 1)
+	return true
 
 func _spawn_boon_pedestals() -> void:
 	_clear_boon_pedestals()
@@ -663,13 +904,17 @@ func _sync_hud() -> void:
 		return
 	var status: String = ""
 	if not run_active:
-		_hud.set_run_state(false, null, 0, [], false, [], "")
+		_hud.set_run_state(false, null, 0, [], false, [], "", 0)
 		return
+	var nd: Dictionary = graph.get_node_data(current_node_id)
+	var ntype: int = int(nd.get("type", 0))
 	if boss_defeated:
 		status = "VICTORY! CANDLE-WEAVER DEFEATED — CHOOSE PORTAL"
+	elif ntype == FoundryRouteGraph.NodeType.SHOP:
+		status = "SAFE ZONE — SPEND SCRAP AT SHOP OR ADVANCE (%d ROUTES)" % graph.get_exits(current_node_id).size()
 	elif room_cleared:
 		var exits: Array[int] = graph.get_exits(current_node_id)
 		status = "LANE CLEARED — CLAIM BOON & ENTER GATE (%d ROUTES)" % exits.size()
 	else:
 		status = "HOSTILES REMAINING: %d" % alive_enemies().size()
-	_hud.set_run_state(true, graph, current_node_id, visited_ids, room_cleared, active_boons, status)
+	_hud.set_run_state(true, graph, current_node_id, visited_ids, room_cleared, active_boons, status, run_scrap)

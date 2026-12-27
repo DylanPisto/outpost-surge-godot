@@ -17,6 +17,7 @@ var _mat_gantry: StandardMaterial3D
 var _mat_coolant: StandardMaterial3D
 var _mat_robot_yellow: StandardMaterial3D
 var _mat_gate_locked: StandardMaterial3D
+var _mat_shop_neon: StandardMaterial3D
 
 func _init() -> void:
 	_mat_floor = _make_mat(Color(0.13, 0.15, 0.19), 0.52, 0.55)
@@ -29,6 +30,7 @@ func _init() -> void:
 	_mat_coolant = _make_emissive(Color(0.16, 0.96, 0.58), Color(0.14, 0.92, 0.54), 2.2)
 	_mat_robot_yellow = _make_mat(Color(0.92, 0.66, 0.08), 0.45, 0.40)
 	_mat_gate_locked = _make_emissive(Color(0.85, 0.14, 0.14), Color(0.95, 0.15, 0.12), 1.8)
+	_mat_shop_neon = _make_emissive(Color(0.95, 0.36, 0.98), Color(0.96, 0.32, 1.0), 2.5)
 
 func _make_mat(col: Color, metal: float, rough: float) -> StandardMaterial3D:
 	var m: StandardMaterial3D = StandardMaterial3D.new()
@@ -46,11 +48,7 @@ func _make_emissive(col: Color, em: Color, energy: float) -> StandardMaterial3D:
 	m.roughness = 0.25
 	return m
 
-## Builds a complete procedural Foundry lane node and returns a room descriptor Dictionary:
-## { "root": Node3D, "length": float, "width": float, "spawn_point": Vector3,
-##   "enemy_spawns": Array[Vector3], "perch_spawns": Array[Vector3], "boss_spawn": Vector3,
-##   "boon_anchors": Array[Vector3], "exit_gates": Array[Dictionary],
-##   "entry_door": CSGBox3D, "molten_hazards": Array[Area3D], "rest_pad": Area3D }
+## Builds a complete procedural Foundry lane node and returns a room descriptor Dictionary.
 func build_room(node_data: Dictionary, next_nodes: Array[Dictionary], include_connector: bool) -> Dictionary:
 	var ntype: int = int(node_data["type"])
 	var variant: int = int(node_data["variant"])
@@ -75,6 +73,9 @@ func build_room(node_data: Dictionary, next_nodes: Array[Dictionary], include_co
 		FoundryRouteGraph.NodeType.REST, FoundryRouteGraph.NodeType.TREASURE:
 			width = 22.0
 			length = 24.0
+		FoundryRouteGraph.NodeType.SHOP:
+			width = 26.0
+			length = 28.0
 		FoundryRouteGraph.NodeType.BOSS:
 			width = 36.0
 			length = 40.0
@@ -98,6 +99,8 @@ func build_room(node_data: Dictionary, next_nodes: Array[Dictionary], include_co
 	var enemy_spawns: Array[Vector3] = []
 	var perch_spawns: Array[Vector3] = []
 	var boon_anchors: Array[Vector3] = []
+	var shop_anchors: Array[Vector3] = []
+	var reroll_anchor: Vector3 = Vector3.ZERO
 	var molten_hazards: Array[Area3D] = []
 	var rest_pad: Area3D = null
 	var boss_spawn: Vector3 = Vector3(0.0, 0.2, -length * 0.65)
@@ -142,6 +145,11 @@ func build_room(node_data: Dictionary, next_nodes: Array[Dictionary], include_co
 			rest_pad = _build_coolant_bay(geo, decor, sockets, root, width, length, true)
 		FoundryRouteGraph.NodeType.TREASURE:
 			_build_coolant_bay(geo, decor, sockets, root, width, length, false)
+		FoundryRouteGraph.NodeType.SHOP:
+			var shop_res: Dictionary = _build_shop_safe_bay(geo, decor, sockets, root, width, length)
+			rest_pad = shop_res.get("rest_pad", null) as Area3D
+			shop_anchors.assign(shop_res.get("shop_anchors", []) as Array)
+			reroll_anchor = shop_res.get("reroll_anchor", Vector3.ZERO) as Vector3
 		FoundryRouteGraph.NodeType.BOSS:
 			boss_spawn = _build_crucible_boss_dais(geo, decor, sockets, root, width, length, enemy_spawns, perch_spawns, molten_hazards)
 
@@ -172,6 +180,8 @@ func build_room(node_data: Dictionary, next_nodes: Array[Dictionary], include_co
 		"perch_spawns": perch_spawns,
 		"boss_spawn": boss_spawn,
 		"boon_anchors": boon_anchors,
+		"shop_anchors": shop_anchors,
+		"reroll_anchor": reroll_anchor,
 		"exit_gates": exit_gates,
 		"entry_door": entry_door,
 		"molten_hazards": molten_hazards,
@@ -422,6 +432,93 @@ func _build_coolant_bay(
 	lbl.modulate = Color(0.28, 0.98, 0.62)
 	decor.add_child(lbl)
 	return area
+
+func _build_shop_safe_bay(
+	geo: CSGCombiner3D,
+	decor: Node3D,
+	sockets: Node3D,
+	root: Node3D,
+	w: float,
+	l: float
+) -> Dictionary:
+	# Safe Haven Cyberpunk Foundry Shop Bay:
+	# Zero hostiles, protective cyan/magenta neon canopy, vendor booth + automaton counter,
+	# mini breather coolant pad on the left, 4 holographic item kiosks in front, reroll terminal on the right!
+	var safe_lgt: OmniLight3D = OmniLight3D.new()
+	safe_lgt.position = Vector3(0.0, 6.2, -l * 0.45)
+	safe_lgt.light_color = Color(0.92, 0.48, 1.0)
+	safe_lgt.light_energy = 2.6
+	safe_lgt.omni_range = 24.0
+	decor.add_child(safe_lgt)
+
+	# Protective safe-zone floor deck trim & security bollards flanking the entry
+	_add_box(decor, Vector3(0.0, 0.03, -l * 0.48), Vector3(w - 5.0, 0.05, l - 10.0), _mat_gantry)
+	_add_box(decor, Vector3(-w * 0.5 + 2.4, 0.06, -l * 0.48), Vector3(0.22, 0.08, l - 10.0), _mat_shop_neon)
+	_add_box(decor, Vector3(w * 0.5 - 2.4, 0.06, -l * 0.48), Vector3(0.22, 0.08, l - 10.0), _mat_shop_neon)
+	for sx: float in [-4.4, 4.4]:
+		_add_box(geo, Vector3(sx, 0.8, -5.2), Vector3(0.7, 1.6, 0.7), _mat_trim)
+		_add_box(decor, Vector3(sx, 1.68, -5.2), Vector3(0.78, 0.16, 0.78), _mat_cyan_led)
+
+	# Vendor Booth / Cyber-Foundry Shop Counter against the left-center alcove
+	var booth_pos: Vector3 = Vector3(0.0, 0.0, -l * 0.34)
+	var vendor_socket: Marker3D = Marker3D.new()
+	vendor_socket.name = "Socket_ShopVendor"
+	vendor_socket.position = booth_pos
+	sockets.add_child(vendor_socket)
+
+	_add_box(geo, booth_pos + Vector3(0.0, 0.7, 0.0), Vector3(8.8, 1.4, 2.2), _mat_trim)
+	_add_box(decor, booth_pos + Vector3(0.0, 1.44, 0.0), Vector3(9.0, 0.12, 2.35), _mat_shop_neon)
+	# Overhead neon shop canopy + stylized cyber-merchant torso silhouette behind counter
+	_add_box(geo, booth_pos + Vector3(-4.1, 2.4, -0.7), Vector3(0.45, 3.4, 0.45), _mat_trim)
+	_add_box(geo, booth_pos + Vector3(4.1, 2.4, -0.7), Vector3(0.45, 3.4, 0.45), _mat_trim)
+	_add_box(decor, booth_pos + Vector3(0.0, 4.15, -0.2), Vector3(9.6, 0.42, 2.8), _mat_trim)
+	_add_box(decor, booth_pos + Vector3(0.0, 4.15, 1.25), Vector3(9.2, 0.24, 0.12), _mat_shop_neon)
+	_add_box(decor, booth_pos + Vector3(0.0, 2.05, -0.35), Vector3(0.9, 1.1, 0.6), _mat_robot_yellow)
+	_add_box(decor, booth_pos + Vector3(0.0, 2.88, -0.35), Vector3(0.55, 0.52, 0.52), _mat_cyan_led)
+
+	var shop_banner: Label3D = Label3D.new()
+	shop_banner.text = "SAFE ZONE — FOUNDRY SURGE SHOP\nSPEND SCRAP ON UPGRADES  ·  NO HOSTILES"
+	shop_banner.position = booth_pos + Vector3(0.0, 5.15, 0.8)
+	shop_banner.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	shop_banner.font_size = 38
+	shop_banner.modulate = Color(0.98, 0.54, 1.0)
+	decor.add_child(shop_banner)
+
+	# Mini Breather Coolant Fountain tucked on the left flank (safe free top-up!)
+	var heal_pos: Vector3 = Vector3(-9.2, 0.0, -l * 0.52)
+	_add_box(decor, heal_pos + Vector3(0.0, 0.06, 0.0), Vector3(3.2, 0.12, 3.2), _mat_coolant)
+	var rest_area: Area3D = Area3D.new()
+	rest_area.name = "SafeZoneBreatherPad"
+	rest_area.position = heal_pos + Vector3(0.0, 1.2, 0.0)
+	rest_area.collision_mask = 2
+	var rcs: CollisionShape3D = CollisionShape3D.new()
+	var rsh: BoxShape3D = BoxShape3D.new()
+	rsh.size = Vector3(3.2, 2.4, 3.2)
+	rcs.shape = rsh
+	rest_area.add_child(rcs)
+	root.add_child(rest_area)
+
+	var hlbl: Label3D = Label3D.new()
+	hlbl.text = "SAFE ZONE COOLANT\nFREE BREATHER HEAL"
+	hlbl.position = heal_pos + Vector3(0.0, 2.3, 0.0)
+	hlbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	hlbl.font_size = 28
+	hlbl.modulate = Color(0.28, 0.98, 0.62)
+	decor.add_child(hlbl)
+
+	# 4 Holographic Shop Display Kiosk positions in front of the counter + Reroll Terminal on right flank
+	var shop_anchors: Array[Vector3] = [
+		Vector3(-5.4, 0.0, -l * 0.56),
+		Vector3(-1.8, 0.0, -l * 0.60),
+		Vector3(1.8, 0.0, -l * 0.60),
+		Vector3(5.4, 0.0, -l * 0.56),
+	]
+	var reroll_anchor: Vector3 = Vector3(9.2, 0.0, -l * 0.52)
+	return {
+		"rest_pad": rest_area,
+		"shop_anchors": shop_anchors,
+		"reroll_anchor": reroll_anchor,
+	}
 
 func _build_crucible_boss_dais(
 	geo: CSGCombiner3D,
