@@ -12,7 +12,7 @@ Godot 4.3 3D listen-server co-op greybox built strictly to [AGENTS.md](AGENTS.md
 | `sprint` | `Shift` (Tap = Stamina Dash `1.0` bar · Hold = Sprint) |
 | `fire` / `reload` | `LMB` / `R` (Heavy Shotgun / Dual Crossbows / Heavy LMG; orange heads = `1.5x` crit) |
 | `melee` | `X` or `MMB` (`1.8s` CD forward lunge, cancels reload; Tank uses velocity-scaled Shield Bash) |
-| `defense` | `RMB` (**Phantom / Aegis:** `0.28s` Perfect Parry deflects orbs & refunds `+1` Stamina + Melee reset; `3.5s` whiff CD <br> **Vanguard:** Hold Heavy Block absorbing frontal hits from `500` Shield Pool) |
+| `defense` | `RMB` (**Phantom / Aegis:** `0.45s` Perfect Parry deflects orbs & refunds `+1` Stamina + Melee reset, short `0.10s` CD on hit vs `3.5s` whiff CD <br> **Vanguard:** Hold Heavy Block absorbing frontal hits from `500` Shield Pool) |
 | Hero Switch / Reset | `F1` Vanguard (Tank) · `F2` Phantom (DPS) · `F3` Aegis (Healer) · `B` Reset |
 
 ## Multiplayer Testing (`127.0.0.1:7777`, up to 4 Players)

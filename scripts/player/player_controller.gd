@@ -62,8 +62,9 @@ enum State { NORMAL, SLIDING, MANTLING }
 @export var melee_range: float = 3.0
 @export var melee_arc_deg: float = 60.0
 @export var melee_dmg: float = 48.0
-@export var parry_window: float = 0.28
+@export var parry_window: float = 0.45
 @export var parry_stagger_sec: float = 0.8
+@export var parry_success_cd: float = 0.10
 @export var parry_whiff_cd: float = 3.5
 
 @export_group("Tank Shield & Bash")
@@ -917,7 +918,7 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 	var def_type: String = str(hero.get("defense", "parry"))
 	if def_type == "parry" and parry_window_left > 0.0:
 		parry_window_left = 0.0
-		parry_cd_left = 0.25
+		parry_cd_left = parry_success_cd
 		stamina_bars = minf(max_stamina_bars, stamina_bars + 1.0)
 		melee_cd_left = 0.0
 		if not is_projectile and attacker != null and attacker.has_method("take_damage"):
