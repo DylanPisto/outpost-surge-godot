@@ -81,7 +81,7 @@ var _beam_hit_cd: Dictionary = {}
 var _leap_from: Vector3 = Vector3.ZERO
 
 func is_canopy() -> bool:
-	return kind >= Kind.STAG
+	return kind >= Kind.STAG and kind <= Kind.FABRICATOR
 
 func _build_capsule() -> void:
 	super._build_capsule()

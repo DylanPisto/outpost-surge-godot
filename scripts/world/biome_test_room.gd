@@ -7,7 +7,7 @@ extends Node3D
 const BIOMES: Array[Dictionary] = [
 	{"name": "THE TALLOW FOUNDRY", "color": Color(1.0, 0.6, 0.2), "kinds": [0, 1, 2, 3, 4]},
 	{"name": "THE CANOPY", "color": Color(0.3, 0.9, 0.4), "kinds": [5, 6, 7, 8, 9, 10]},
-	{"name": "THE SHATTERED BELFRY", "color": Color(0.4, 0.8, 1.0), "kinds": []},
+	{"name": "THE SHATTERED BELFRY", "color": Color(0.4, 0.8, 1.0), "kinds": [11, 12, 13, 14, 15]},
 ]
 
 @export var biome_index: int = 0
@@ -173,7 +173,7 @@ func _spawn_kind(k: int) -> void:
 	_live[k] = nm
 	var ang: float = randf() * TAU
 	var pos: Vector3 = global_position + Vector3(8.0 + cos(ang) * 3.0, 0.05, sin(ang) * 3.0)
-	if k >= FoundryEnemy.Kind.HAWK and k != FoundryEnemy.Kind.FABRICATOR:
+	if k == FoundryEnemy.Kind.HAWK:
 		pos.y += 2.0
 	if multiplayer.has_multiplayer_peer():
 		_spawn_rpc.rpc(k, nm, pos)
@@ -182,13 +182,19 @@ func _spawn_kind(k: int) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _spawn_rpc(k: int, nm: String, pos: Vector3) -> void:
-	var e: FoundryEnemy = CanopyEnemy.new() if k >= FoundryEnemy.Kind.STAG else FoundryEnemy.new()
+	var e: FoundryEnemy
+	if k >= FoundryEnemy.Kind.SENTRY:
+		e = BelfryEnemy.new()
+	elif k >= FoundryEnemy.Kind.STAG:
+		e = CanopyEnemy.new()
+	else:
+		e = FoundryEnemy.new()
 	e.name = nm
 	e.configure(k, 1.0, 1.0)
 	e.position = pos - global_position
 	enemies.add_child(e)
 
-## Called by boss summons (Weaver sappers / Fabricator prints).
+## Called by boss summons (Weaver sappers / Fabricator prints / Archdemon adds).
 func spawn_adds(k: int, count: int, near: Vector3) -> void:
 	if not _is_server_or_solo():
 		return
@@ -210,6 +216,6 @@ func clear_room() -> void:
 		var e: FoundryEnemy = c as FoundryEnemy
 		if e != null and not e.is_dead():
 			e.take_damage(1.0e9, Vector3.ZERO, false, 0.0, Vector3.ZERO, 0)
-		elif c is ResinSnare or c is WaxSlick or c is EnemyOrb:
+		elif c is ResinSnare or c is WaxSlick or c is EnemyOrb or c is CSGBox3D:
 			c.queue_free()
 	_live.clear()

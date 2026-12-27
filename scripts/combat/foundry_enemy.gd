@@ -3,7 +3,7 @@ extends GymDummy
 ## Mountain 1 "Tallow Foundry" enemy. One script, five kinds, each with a distinct brain and attack set.
 ## All AI, damage and cooldowns run on the server/host; clients only play replicated clips and visuals.
 
-enum Kind { ARCHER, SAPPER, MEDIC, BRUTE, WEAVER, STAG, BEAR, BOAR, LYNX, HAWK, FABRICATOR }
+enum Kind { ARCHER, SAPPER, MEDIC, BRUTE, WEAVER, STAG, BEAR, BOAR, LYNX, HAWK, FABRICATOR, SENTRY, MYSTIC, SLAYER, GOLIATH, ARCHDEMON }
 enum AI { SPAWN, CHASE, TELEGRAPH, ATTACK, RECOVER, STAGGERED, DEAD }
 
 const MODELS: Array[String] = [
@@ -18,13 +18,42 @@ const MODELS: Array[String] = [
 	"res://assets/models/enemies/lineup/shadow-lynx.glb",
 	"res://assets/models/enemies/lineup/forest-hawk.glb",
 	"res://assets/models/enemies/lineup/arbor-fabricator.glb",
+	"res://assets/models/enemies/lineup/gargoyle-sentry.glb",
+	"res://assets/models/enemies/lineup/gargoyle-mystic.glb",
+	"res://assets/models/enemies/lineup/gargoyle-slayer.glb",
+	"res://assets/models/enemies/lineup/gargoyle-goliath.glb",
+	"res://assets/models/enemies/lineup/stone-archdemon.glb",
 ]
-const KIND_NAMES: Array[String] = ["CANDLE ARCHER", "CANDLE SAPPER", "CANDLE MEDIC", "CANDLE BRUTE", "CANDLE-WEAVER", "GREAT HORNED STAG", "FOREST BEAR", "RAZORBACK BOAR", "SHADOW LYNX", "FOREST HAWK", "ARBOR FABRICATOR"]
-const BASE_HP: Array[float] = [150.0, 90.0, 170.0, 900.0, 4200.0, 700.0, 1500.0, 650.0, 220.0, 160.0, 6500.0]
-const MOVE_SPEED: Array[float] = [5.5, 8.6, 5.0, 3.7, 4.6, 6.8, 6.2, 7.0, 8.4, 9.0, 3.8]
-const BODY_HEIGHT: Array[float] = [1.9, 1.6, 1.9, 2.8, 2.6, 2.3, 2.4, 1.3, 1.0, 1.0, 4.0]
-const BODY_RADIUS: Array[float] = [0.42, 0.40, 0.42, 0.80, 1.05, 0.85, 1.0, 0.75, 0.45, 0.5, 2.2]
-const MODEL_TARGET_SIZE: Array[float] = [1.9, 1.6, 1.9, 2.9, 4.2, 3.4, 3.4, 2.6, 2.0, 2.2, 7.0]
+const KIND_NAMES: Array[String] = [
+	"CANDLE ARCHER", "CANDLE SAPPER", "CANDLE MEDIC", "CANDLE BRUTE", "CANDLE-WEAVER",
+	"GREAT HORNED STAG", "FOREST BEAR", "RAZORBACK BOAR", "SHADOW LYNX", "FOREST HAWK", "ARBOR FABRICATOR",
+	"GARGOYLE SENTRY", "GARGOYLE MYSTIC", "GARGOYLE SLAYER", "GARGOYLE GOLIATH", "STONE ARCHDEMON",
+]
+const BASE_HP: Array[float] = [
+	150.0, 90.0, 170.0, 900.0, 4200.0,
+	700.0, 1500.0, 650.0, 220.0, 160.0, 6500.0,
+	360.0, 440.0, 520.0, 1900.0, 9200.0,
+]
+const MOVE_SPEED: Array[float] = [
+	5.5, 8.6, 5.0, 3.7, 4.6,
+	6.8, 6.2, 7.0, 8.4, 9.0, 3.8,
+	6.0, 5.2, 8.2, 4.4, 5.0,
+]
+const BODY_HEIGHT: Array[float] = [
+	1.9, 1.6, 1.9, 2.8, 2.6,
+	2.3, 2.4, 1.3, 1.0, 1.0, 4.0,
+	2.1, 2.3, 2.2, 3.0, 4.6,
+]
+const BODY_RADIUS: Array[float] = [
+	0.42, 0.40, 0.42, 0.80, 1.05,
+	0.85, 1.0, 0.75, 0.45, 0.5, 2.2,
+	0.55, 0.60, 0.58, 1.05, 1.55,
+]
+const MODEL_TARGET_SIZE: Array[float] = [
+	1.9, 1.6, 1.9, 2.9, 4.2,
+	3.4, 3.4, 2.6, 2.0, 2.2, 7.0,
+	2.2, 2.3, 2.3, 3.1, 4.8,
+]
 
 ## clip names, timings and cooldowns for every attack (seconds). Impact times come from ANIMATION_MANIFEST.md.
 @export var bullet_fan_spread_deg: float = 13.0
@@ -55,6 +84,22 @@ const ATTACKS: Dictionary = {
 	"laser": {"tele": "telegraph_laser", "atk": "attack_laser_sweep", "tele_t": 1.3, "impact": 0.2, "dur": 1.6, "cd": 11.0},
 	"mortar": {"tele": "telegraph_mortar", "atk": "attack_mortar", "tele_t": 1.0, "impact": 0.2, "dur": 0.5, "cd": 7.0},
 	"stomp": {"tele": "telegraph_stomp", "atk": "attack_stomp", "tele_t": 1.1, "impact": 0.3, "dur": 0.7, "cd": 8.0},
+	# ---- Mountain 3: The Shattered Belfry (handled by BelfryEnemy) ----
+	"hop": {"tele": "telegraph_hop", "atk": "attack_hop", "tele_t": 0.40, "impact": 0.08, "dur": 0.65, "cd": 8.5},
+	"rail": {"tele": "telegraph_rail", "atk": "attack_rail", "tele_t": 1.35, "impact": 0.08, "dur": 0.50, "cd": 5.5},
+	"burst": {"tele": "telegraph_burst", "atk": "attack_burst", "tele_t": 1.20, "impact": 0.10, "dur": 0.55, "cd": 4.8},
+	"dome": {"tele": "telegraph_dome", "atk": "attack_dome", "tele_t": 1.20, "impact": 0.15, "dur": 0.75, "cd": 12.0},
+	"ward": {"tele": "telegraph_ward", "atk": "attack_ward", "tele_t": 1.00, "impact": 0.15, "dur": 0.60, "cd": 9.0},
+	"wingdive": {"tele": "telegraph_dive", "atk": "attack_dive", "tele_t": 0.65, "impact": 0.10, "dur": 0.65, "cd": 6.5},
+	"claw1": {"tele": "telegraph_claw1", "atk": "attack_claw1", "tele_t": 0.48, "impact": 0.10, "dur": 0.40, "cd": 3.6},
+	"claw2": {"tele": "telegraph_claw2", "atk": "attack_claw2", "tele_t": 0.42, "impact": 0.10, "dur": 0.40, "cd": 0.0},
+	"tailwhip": {"tele": "telegraph_tail", "atk": "attack_tail", "tele_t": 0.62, "impact": 0.14, "dur": 0.55, "cd": 0.0},
+	"fault": {"tele": "telegraph_fault", "atk": "attack_fault", "tele_t": 1.25, "impact": 0.12, "dur": 0.70, "cd": 7.5},
+	"grab": {"tele": "telegraph_grab", "atk": "attack_grab", "tele_t": 0.90, "impact": 0.10, "dur": 0.80, "cd": 8.5},
+	"curtain": {"tele": "telegraph_curtain", "atk": "attack_curtain", "tele_t": 1.35, "impact": 0.20, "dur": 1.60, "cd": 7.5},
+	"cleave": {"tele": "telegraph_cleave", "atk": "attack_cleave", "tele_t": 0.80, "impact": 0.12, "dur": 0.65, "cd": 5.5},
+	"discharge": {"tele": "telegraph_discharge", "atk": "attack_discharge", "tele_t": 1.75, "impact": 0.20, "dur": 1.00, "cd": 16.0},
+	"cataclysm": {"tele": "telegraph_cataclysm", "atk": "attack_cataclysm", "tele_t": 1.20, "impact": 0.45, "dur": 1.15, "cd": 12.0},
 }
 
 @export_group("Scaling")
@@ -138,11 +183,11 @@ func configure(p_kind: int, p_hp_mult: float, p_dmg_mult: float) -> void:
 	dmg_mult = p_dmg_mult
 	max_health = BASE_HP[kind] * hp_mult
 	health = max_health
-	is_heavy = kind == Kind.BRUTE or kind == Kind.WEAVER or kind == Kind.BEAR or kind == Kind.FABRICATOR
+	is_heavy = kind == Kind.BRUTE or kind == Kind.WEAVER or kind == Kind.BEAR or kind == Kind.FABRICATOR or kind == Kind.GOLIATH or kind == Kind.ARCHDEMON
 	dummy_name = KIND_NAMES[kind]
 	reset_after_seconds = 9999.0
 	ai_controlled = true
-	if kind == Kind.WEAVER or kind == Kind.FABRICATOR:
+	if kind == Kind.WEAVER or kind == Kind.FABRICATOR or kind == Kind.ARCHDEMON:
 		boss_milestone_chunk = 220.0
 
 func _build_capsule() -> void:
@@ -217,24 +262,80 @@ func _collect_meshes(n: Node, out: Array[MeshInstance3D]) -> void:
 	for c: Node in n.get_children():
 		_collect_meshes(c, out)
 
+func _find_skeleton(n: Node) -> Skeleton3D:
+	if n is Skeleton3D:
+		return n as Skeleton3D
+	for c: Node in n.get_children():
+		var r: Skeleton3D = _find_skeleton(c)
+		if r != null:
+			return r
+	return null
+
 func _fit_model() -> void:
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(_visual, meshes)
+	var sk: Skeleton3D = _find_skeleton(_visual)
+	if _anim != null and _anim.has_animation("idle"):
+		_anim.play("idle")
+		_anim.seek(0.05, true)
+		if sk != null:
+			sk.force_update_all_bone_transforms()
+	var inv_vis: Transform3D = _visual.global_transform.affine_inverse()
 	var have: bool = false
-	var merged: AABB = AABB()
+	var min_p: Vector3 = Vector3(1.0e9, 1.0e9, 1.0e9)
+	var max_p: Vector3 = Vector3(-1.0e9, -1.0e9, -1.0e9)
 	for mi: MeshInstance3D in meshes:
-		var bb: AABB = mi.global_transform * mi.get_aabb()
-		if not have:
-			merged = bb
+		if mi.mesh == null:
+			continue
+		var skin: Skin = mi.skin
+		var used_skin: bool = false
+		if sk != null and skin != null:
+			var sk_in_vis: Transform3D = inv_vis * sk.global_transform
+			for surf: int in range(mi.mesh.get_surface_count()):
+				var arrays: Array = mi.mesh.surface_get_arrays(surf)
+				var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array
+				var bones: Variant = arrays[Mesh.ARRAY_BONES]
+				var weights: Variant = arrays[Mesh.ARRAY_WEIGHTS]
+				if verts.is_empty() or bones == null or weights == null:
+					continue
+				var bones_arr: PackedInt32Array = bones as PackedInt32Array
+				var weights_arr: PackedFloat32Array = weights as PackedFloat32Array
+				if bones_arr.is_empty() or weights_arr.is_empty():
+					continue
+				var bpc: int = bones_arr.size() / verts.size()
+				if bpc <= 0:
+					continue
+				used_skin = true
+				var step: int = maxi(1, verts.size() / 400)
+				for vi: int in range(0, verts.size(), step):
+					var v: Vector3 = verts[vi]
+					var out: Vector3 = Vector3.ZERO
+					for j: int in range(bpc):
+						var w: float = weights_arr[vi * bpc + j]
+						if w <= 0.0001:
+							continue
+						var bi: int = bones_arr[vi * bpc + j]
+						var bname: String = skin.get_bind_name(bi)
+						var bone_id: int = sk.find_bone(bname) if not bname.is_empty() else skin.get_bind_bone(bi)
+						var xf: Transform3D = sk_in_vis * sk.get_bone_global_pose(bone_id) * skin.get_bind_pose(bi)
+						out += (xf * v) * w
+					min_p = min_p.min(out)
+					max_p = max_p.max(out)
+					have = true
+		if not used_skin:
+			var bb: AABB = (inv_vis * mi.global_transform) * mi.get_aabb()
+			min_p = min_p.min(bb.position)
+			max_p = max_p.max(bb.end)
 			have = true
-		else:
-			merged = merged.merge(bb)
-	if not have or merged.size.y < 0.05:
+	if not have:
 		return
-	var span: float = merged.size.y if kind < Kind.WEAVER else maxf(merged.size.x, maxf(merged.size.y, merged.size.z))
+	var sz: Vector3 = max_p - min_p
+	if sz.y < 0.05:
+		return
+	var span: float = sz.y if (kind < Kind.WEAVER or kind >= Kind.SENTRY) else maxf(sz.x, maxf(sz.y, sz.z))
 	var s: float = MODEL_TARGET_SIZE[kind] / maxf(span, 0.05)
 	_visual.scale = Vector3.ONE * s
-	_visual.position.y = -(merged.position.y - global_position.y) * s
+	_visual.position.y = -min_p.y * s
 
 # --------------------------------------------------------------------------------------------
 # Replicated presentation

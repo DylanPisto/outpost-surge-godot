@@ -25,6 +25,7 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var is_wraith_smoke: bool = false
 @export var snare_speed_mult: float = 0.45
 var snare_time: float = 0.0
+var silence_time: float = 0.0
 @export var is_bullet_tempest: bool = false
 @export var is_overdrive: bool = false
 @export var kinetic_stacks: int = 0
@@ -765,6 +766,16 @@ func apply_snare(seconds: float) -> void:
 		return
 	snare_time = maxf(snare_time, seconds)
 
+## Null-Belfry Silence (Mountain 3): disables hero abilities & dashes while leaving WASD, jump, primary, melee & parry/block active.
+@rpc("any_peer", "call_local", "reliable")
+func apply_silence(seconds: float) -> void:
+	var sender: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 0
+	if sender != 0 and sender != 1:
+		return
+	if silence_time <= 0.05 and seconds > 0.1:
+		_trigger_callout("SILENCED!")
+	silence_time = maxf(silence_time, seconds)
+
 func apply_bounce_impulse(impulse: Vector3) -> void:
 	if state == State.MANTLING:
 		return
@@ -1262,6 +1273,8 @@ func _physics_process(delta: float) -> void:
 		# Green Resin snare: no jumping or dashing, heavily slowed
 		snare_time = maxf(0.0, snare_time - delta)
 		_jump_buffer_timer = 0.0
+	if silence_time > 0.0:
+		silence_time = maxf(0.0, silence_time - delta)
 
 	_was_on_floor_prev = _was_on_floor
 	if is_on_floor():
@@ -1642,40 +1655,41 @@ func _is_secondary_just_pressed() -> bool:
 	return Input.is_action_just_pressed("secondary_fire") or Input.is_action_just_pressed("defense")
 
 func _handle_combat_inputs() -> void:
-	if hero_id == 0:
-		if Input.is_action_just_pressed("ability_2") and _shield_slam_cd_left <= 0.01 and not is_shield_slamming:
-			start_shield_slam()
-			return
-		if Input.is_action_just_pressed("ability_1") and _bulldozer_cd_left <= 0.01 and not is_bulldozer_charging and not is_shield_slamming:
-			start_bulldozer_charge()
-		if Input.is_action_just_pressed("ultimate") and _enraged_cd_left <= 0.01:
-			activate_enraged_aegis()
-	elif hero_id == 1:
-		if Input.is_action_just_pressed("ability_1") and phase_blink_charges > 0 and not is_bullet_tempest:
-			cast_phase_blink()
-		if Input.is_action_just_pressed("ability_2") and _wraith_smoke_cd_left <= 0.01 and not is_wraith_smoke and not is_bullet_tempest:
-			activate_wraith_smoke()
-		if Input.is_action_just_pressed("ability_3") and not is_overdrive and momentum_meter >= momentum_meter_max - 0.01:
-			activate_killstreak_overdrive()
-		if Input.is_action_just_pressed("ultimate") and _bullet_tempest_cd_left <= 0.01 and not is_bullet_tempest:
-			activate_bullet_tempest()
-	elif hero_id == 2:
-		if Input.is_action_just_pressed("ultimate") and _smoke_form_cd_left <= 0.01 and not is_smoke_mode:
-			activate_smoke_form()
-		if is_smoke_mode:
-			if Input.is_action_just_pressed("ability_1") and _phantom_slice_cd_left <= 0.01:
-				cast_smoke_blade()
-			if Input.is_action_just_pressed("ability_2") and _suffocating_fog_cd_left <= 0.01:
-				cast_suffocating_fog()
-			if Input.is_action_just_pressed("ability_3") and _venom_overdrive_cd_left <= 0.01:
-				activate_venom_overdrive()
-		else:
-			if Input.is_action_just_pressed("ability_1") and _vine_mend_cd_left <= 0.01:
-				cast_vine_mend()
-			if Input.is_action_just_pressed("ability_2") and _living_wall_cd_left <= 0.01:
-				cast_living_wall()
-			if Input.is_action_just_pressed("ability_3") and _updraft_cd_left <= 0.01:
-				cast_updraft_dash()
+	if silence_time <= 0.0:
+		if hero_id == 0:
+			if Input.is_action_just_pressed("ability_2") and _shield_slam_cd_left <= 0.01 and not is_shield_slamming:
+				start_shield_slam()
+				return
+			if Input.is_action_just_pressed("ability_1") and _bulldozer_cd_left <= 0.01 and not is_bulldozer_charging and not is_shield_slamming:
+				start_bulldozer_charge()
+			if Input.is_action_just_pressed("ultimate") and _enraged_cd_left <= 0.01:
+				activate_enraged_aegis()
+		elif hero_id == 1:
+			if Input.is_action_just_pressed("ability_1") and phase_blink_charges > 0 and not is_bullet_tempest:
+				cast_phase_blink()
+			if Input.is_action_just_pressed("ability_2") and _wraith_smoke_cd_left <= 0.01 and not is_wraith_smoke and not is_bullet_tempest:
+				activate_wraith_smoke()
+			if Input.is_action_just_pressed("ability_3") and not is_overdrive and momentum_meter >= momentum_meter_max - 0.01:
+				activate_killstreak_overdrive()
+			if Input.is_action_just_pressed("ultimate") and _bullet_tempest_cd_left <= 0.01 and not is_bullet_tempest:
+				activate_bullet_tempest()
+		elif hero_id == 2:
+			if Input.is_action_just_pressed("ultimate") and _smoke_form_cd_left <= 0.01 and not is_smoke_mode:
+				activate_smoke_form()
+			if is_smoke_mode:
+				if Input.is_action_just_pressed("ability_1") and _phantom_slice_cd_left <= 0.01:
+					cast_smoke_blade()
+				if Input.is_action_just_pressed("ability_2") and _suffocating_fog_cd_left <= 0.01:
+					cast_suffocating_fog()
+				if Input.is_action_just_pressed("ability_3") and _venom_overdrive_cd_left <= 0.01:
+					activate_venom_overdrive()
+			else:
+				if Input.is_action_just_pressed("ability_1") and _vine_mend_cd_left <= 0.01:
+					cast_vine_mend()
+				if Input.is_action_just_pressed("ability_2") and _living_wall_cd_left <= 0.01:
+					cast_living_wall()
+				if Input.is_action_just_pressed("ability_3") and _updraft_cd_left <= 0.01:
+					cast_updraft_dash()
 
 	if Input.is_action_just_pressed("melee") and melee_cd_left <= 0.01 and not is_bulldozer_charging and not is_phantom_slicing and not is_bullet_tempest:
 		_perform_melee()
@@ -1713,7 +1727,7 @@ func _handle_combat_inputs() -> void:
 			_fire_weapon()
 
 func _try_dash(wish_dir: Vector3) -> void:
-	if snare_time > 0.0:
+	if snare_time > 0.0 or silence_time > 0.0:
 		return
 	if hero_id == 2 and not is_smoke_mode:
 		return
@@ -2364,7 +2378,7 @@ func _apply_tank_kinetic_aggro(attacker: Node, owner_peer: int) -> void:
 	if attacker != null and attacker.has_method("add_threat"):
 		attacker.call("add_threat", owner_peer, kinetic_threat_gain)
 
-func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector3.ZERO, is_projectile: bool = false) -> String:
+func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector3.ZERO, is_projectile: bool = false, unblockable: bool = false) -> String:
 	if not _is_server_or_solo():
 		return "ignored"
 
@@ -2386,7 +2400,7 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 			return "evaded"
 
 	# Perfect Parry (DPS & Healer): server checks authoritative _server_parry_left (or local parry_window_left in solo/unit calls)
-	if def_type == "parry" and (_server_parry_left > 0.0 or parry_window_left > 0.0):
+	if not unblockable and def_type == "parry" and (_server_parry_left > 0.0 or parry_window_left > 0.0):
 		_server_parry_left = 0.0
 		_server_parry_cd_left = parry_success_cd
 		if not is_projectile and attacker != null and attacker.has_method("take_damage"):
@@ -2398,7 +2412,7 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 		return "parried"
 
 	# Tank Heavy Block: 120 deg frontal arc absorbs 100%, drains 500 ShieldMeter (4.0s lockout if broken)
-	if def_type == "block" and is_blocking and block_lockout_left <= 0.01 and shield_meter > 0.5:
+	if not unblockable and def_type == "block" and is_blocking and block_lockout_left <= 0.01 and shield_meter > 0.5:
 		var fwd: Vector3 = -global_transform.basis.z
 		fwd.y = 0.0
 		fwd = fwd.normalized()

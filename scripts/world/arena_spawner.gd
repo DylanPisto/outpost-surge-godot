@@ -19,8 +19,19 @@ const SQUADS_M2: Array[Dictionary] = [
 	{"bear": 1, "stag": 1, "hawk": 2, "lynx": 1},
 	{"fabricator": 1, "lynx": 1, "hawk": 1},                # Boss: Arbor Fabricator
 ]
-const KIND_KEYS: Dictionary = {"archer": 0, "sapper": 1, "medic": 2, "brute": 3, "weaver": 4, "stag": 5, "bear": 6, "boar": 7, "lynx": 8, "hawk": 9, "fabricator": 10}
-const MOUNTAIN_TITLES: Array[String] = ["", "THE TALLOW FOUNDRY", "THE CANOPY"]
+const SQUADS_M3: Array[Dictionary] = [
+	{"sentry": 2, "slayer": 1},
+	{"mystic": 1, "slayer": 2, "sentry": 1},
+	{"goliath": 1, "mystic": 1, "sentry": 2},
+	{"mystic": 1, "goliath": 1, "sentry": 2, "slayer": 1},  # Belfry Checkmate
+	{"archdemon": 1, "sentry": 1, "slayer": 1},             # Final Boss: Stone Archdemon
+]
+const KIND_KEYS: Dictionary = {
+	"archer": 0, "sapper": 1, "medic": 2, "brute": 3, "weaver": 4,
+	"stag": 5, "bear": 6, "boar": 7, "lynx": 8, "hawk": 9, "fabricator": 10,
+	"sentry": 11, "mystic": 12, "slayer": 13, "goliath": 14, "archdemon": 15,
+}
+const MOUNTAIN_TITLES: Array[String] = ["", "THE TALLOW FOUNDRY", "THE CANOPY", "THE SHATTERED BELFRY"]
 
 @export var arena_radius: float = 12.0
 @export var countdown_seconds: float = 4.0
@@ -43,6 +54,7 @@ var _players_on_pad: int = 0
 @onready var pad: Area3D = $StartPad
 @onready var banner: Label3D = $Banner
 @onready var pad2: Area3D = get_node_or_null("StartPad2") as Area3D
+@onready var pad3: Area3D = get_node_or_null("StartPad3") as Area3D
 
 func _ready() -> void:
 	add_to_group("arena_spawner")
@@ -59,7 +71,18 @@ func _ready() -> void:
 			var mi: MeshInstance3D = c as MeshInstance3D
 			if mi != null:
 				mi.material_override = pm
-	_set_banner("COMBAT ARENA\nPad 1: THE TALLOW FOUNDRY  ·  Pad 2: THE CANOPY")
+	if pad3 != null:
+		pad3.collision_mask = 2
+		pad3.body_entered.connect(_on_pad_entered.bind(3))
+		var pm3: StandardMaterial3D = StandardMaterial3D.new()
+		pm3.albedo_color = Color(0.35, 0.82, 1.0)
+		pm3.emission_enabled = true
+		pm3.emission = Color(0.2, 0.65, 0.95)
+		for c: Node in pad3.get_children():
+			var mi3: MeshInstance3D = c as MeshInstance3D
+			if mi3 != null:
+				mi3.material_override = pm3
+	_set_banner("COMBAT ARENA\nPad 1: FOUNDRY  ·  Pad 2: CANOPY  ·  Pad 3: BELFRY")
 
 func _unhandled_input(event: InputEvent) -> void:
 	var k: InputEventKey = event as InputEventKey
@@ -87,7 +110,7 @@ func _on_pad_entered(body: Node3D, which: int) -> void:
 func start_run(which: int = 1) -> void:
 	if not _is_server_or_solo() or state != RunState.IDLE:
 		return
-	mountain = clampi(which, 1, 2)
+	mountain = clampi(which, 1, 3)
 	wave = 0
 	state = RunState.COUNTDOWN
 	_timer = countdown_seconds
@@ -100,7 +123,7 @@ func stop_run() -> void:
 	for e: FoundryEnemy in alive_enemies():
 		e.take_damage(1.0e9, Vector3.ZERO, false, 0.0, Vector3.ZERO, 0)
 	for c: Node in enemies.get_children():
-		if c is ResinSnare or c is WaxSlick or c is EnemyOrb:
+		if c is ResinSnare or c is WaxSlick or c is EnemyOrb or c is CSGBox3D:
 			c.queue_free()
 	_set_banner("RUN STOPPED — reached wave %d\nStep on a pad to try again" % wave)
 
@@ -137,12 +160,20 @@ func _player_count() -> int:
 func _begin_wave(w: int) -> void:
 	wave = w
 	state = RunState.ACTIVE
-	var table: Array[Dictionary] = SQUADS if mountain == 1 else SQUADS_M2
+	var table: Array[Dictionary] = SQUADS
+	if mountain == 2:
+		table = SQUADS_M2
+	elif mountain == 3:
+		table = SQUADS_M3
 	var idx: int = (w - 1) % table.size()
 	var tier: int = (w - 1) / table.size()
 	var squad: Dictionary = table[idx]
-	var is_boss: bool = squad.has("weaver") or squad.has("fabricator")
-	var boss_name: String = "CANDLE-WEAVER" if mountain == 1 else "ARBOR FABRICATOR"
+	var is_boss: bool = squad.has("weaver") or squad.has("fabricator") or squad.has("archdemon")
+	var boss_name: String = "CANDLE-WEAVER"
+	if mountain == 2:
+		boss_name = "ARBOR FABRICATOR"
+	elif mountain == 3:
+		boss_name = "STONE ARCHDEMON"
 	_set_banner("%s\nWAVE %d%s\n[BACKSPACE] stop run" % [MOUNTAIN_TITLES[mountain], w, "  —  BOSS: " + boss_name if is_boss else ""])
 	var hp: float = (1.0 + hp_growth_per_wave * float(w - 1) + tier_hp_bonus * float(tier)) * (1.0 + extra_player_hp * float(_player_count() - 1))
 	var dmg: float = 1.0 + dmg_growth_per_wave * float(w - 1)
@@ -152,7 +183,7 @@ func _spawn_squad(squad: Dictionary, tier: int, hp: float, dmg: float) -> void:
 	_spawning = true
 	var list: Array[int] = []
 	for key: Variant in squad.keys():
-		var count: int = int(squad[key]) + (tier if (key == "sapper" or key == "archer" or key == "lynx" or key == "hawk") else 0)
+		var count: int = int(squad[key]) + (tier if (key == "sapper" or key == "archer" or key == "lynx" or key == "hawk" or key == "sentry" or key == "slayer") else 0)
 		for i: int in range(count):
 			list.append(int(KIND_KEYS[key]))
 	list.shuffle()
@@ -160,7 +191,8 @@ func _spawn_squad(squad: Dictionary, tier: int, hp: float, dmg: float) -> void:
 	for k: int in list:
 		var ang: float = TAU * (float(ring_i) / float(maxi(1, list.size()))) + randf() * 0.4
 		ring_i += 1
-		var pos: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * (arena_radius * (0.55 if (k == FoundryEnemy.Kind.WEAVER or k == FoundryEnemy.Kind.FABRICATOR) else 0.9))
+		var is_boss_kind: bool = k == FoundryEnemy.Kind.WEAVER or k == FoundryEnemy.Kind.FABRICATOR or k == FoundryEnemy.Kind.ARCHDEMON
+		var pos: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * (arena_radius * (0.55 if is_boss_kind else 0.9))
 		_spawn_enemy(k, pos, hp, dmg)
 		await get_tree().create_timer(spawn_stagger).timeout
 	_spawning = false
@@ -182,7 +214,13 @@ func _spawn_enemy(k: int, pos: Vector3, hp: float, dmg: float) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _spawn_enemy_rpc(k: int, nm: String, pos: Vector3, hp: float, dmg: float) -> void:
-	var e: FoundryEnemy = CanopyEnemy.new() if k >= FoundryEnemy.Kind.STAG else FoundryEnemy.new()
+	var e: FoundryEnemy
+	if k >= FoundryEnemy.Kind.SENTRY:
+		e = BelfryEnemy.new()
+	elif k >= FoundryEnemy.Kind.STAG:
+		e = CanopyEnemy.new()
+	else:
+		e = FoundryEnemy.new()
 	e.name = nm
 	e.configure(k, hp, dmg)
 	e.position = pos - global_position + Vector3(0.0, 0.05, 0.0)
