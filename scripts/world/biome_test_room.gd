@@ -2,7 +2,7 @@ class_name BiomeTestRoom
 extends Node3D
 ## Per-biome enemy testing room. Built procedurally (greybox CSG) so every peer gets an identical room.
 ## Step on an enemy pad to spawn that enemy (server-authoritative); one live enemy per pad.
-## An entry pad in the Movement Gym teleports you in; a return pad in the room teleports you back.
+## The room's west side is open onto the Movement Gym floor.
 
 const BIOMES: Array[Dictionary] = [
 	{"name": "THE TALLOW FOUNDRY", "color": Color(1.0, 0.6, 0.2), "kinds": [0, 1, 2, 3, 4]},
@@ -11,12 +11,12 @@ const BIOMES: Array[Dictionary] = [
 ]
 
 @export var biome_index: int = 0
-@export var gym_entry_pos: Vector3 = Vector3(8.0, 0.0, 14.0)
-@export var gym_return_pos: Vector3 = Vector3(8.0, 0.3, 17.5)
-@export var room_size: float = 44.0
+## Rooms are open on their -X side so they extend the Movement Gym floor (walk straight in from the gym).
+@export var room_depth: float = 40.0
+@export var room_width: float = 28.0
 @export var wall_height: float = 16.0
-@export var pad_spacing: float = 5.0
-@export var spawn_distance: float = 9.0
+@export var pad_spacing: float = 3.2
+@export var pad_size: float = 2.6
 
 var enemies: Node3D
 var _pads: Array[Area3D] = []
@@ -41,10 +41,9 @@ func _ready() -> void:
 	add_child(enemies)
 	_build_shell(col)
 	_build_pads(info, col)
-	_build_teleports(info, col)
 	var sun: OmniLight3D = OmniLight3D.new()
 	sun.position = Vector3(0.0, wall_height - 1.0, 0.0)
-	sun.omni_range = room_size * 1.2
+	sun.omni_range = room_depth * 1.2
 	sun.light_energy = 1.4
 	add_child(sun)
 
@@ -55,7 +54,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	# Only react if the local player is inside this room
 	for n: Node in get_tree().get_nodes_in_group("player"):
 		var p: PlayerController = n as PlayerController
-		if p != null and p.is_multiplayer_authority() and absf(p.global_position.x - global_position.x) < room_size * 0.5 and absf(p.global_position.z - global_position.z) < room_size * 0.5:
+		if p != null and p.is_multiplayer_authority() and absf(p.global_position.x - global_position.x) < room_depth * 0.5 and absf(p.global_position.z - global_position.z) < room_width * 0.5:
 			_request_stop()
 			return
 
@@ -94,107 +93,61 @@ func _label(pos: Vector3, text: String, col: Color, fs: int = 36) -> Label3D:
 	return l
 
 func _build_shell(col: Color) -> void:
-	var h: float = room_size * 0.5
-	_box(Vector3(0.0, -0.5, 0.0), Vector3(room_size, 1.0, room_size), _grey)
-	_box(Vector3(0.0, wall_height * 0.5, -h - 0.5), Vector3(room_size + 2.0, wall_height, 1.0), _grey)
-	_box(Vector3(0.0, wall_height * 0.5, h + 0.5), Vector3(room_size + 2.0, wall_height, 1.0), _grey)
-	_box(Vector3(-h - 0.5, wall_height * 0.5, 0.0), Vector3(1.0, wall_height, room_size), _grey)
-	_box(Vector3(h + 0.5, wall_height * 0.5, 0.0), Vector3(1.0, wall_height, room_size), _grey)
-	# accent trim so each biome room is recognisable at a glance
-	_box(Vector3(0.0, 0.05, -h + 0.2), Vector3(room_size, 0.1, 0.4), _accent, false)
-	_box(Vector3(0.0, 0.05, h - 0.2), Vector3(room_size, 0.1, 0.4), _accent, false)
-	# a few pillars / low cover to test line-of-sight, parries and the Boar's wall concussion
-	for px: float in [-10.0, 10.0]:
-		_box(Vector3(px, 2.0, 2.0), Vector3(2.0, 4.0, 2.0), _grey)
-	_box(Vector3(0.0, 0.6, 8.0), Vector3(5.0, 1.2, 1.0), _grey)
+	var hx: float = room_depth * 0.5
+	var hz: float = room_width * 0.5
+	# floor continues the gym floor; walls on north, south and east only (west side is open to the gym)
+	_box(Vector3(0.0, -0.5, 0.0), Vector3(room_depth, 1.0, room_width), _grey)
+	_box(Vector3(0.0, wall_height * 0.5, -hz - 0.5), Vector3(room_depth + 1.0, wall_height, 1.0), _grey)
+	_box(Vector3(0.0, wall_height * 0.5, hz + 0.5), Vector3(room_depth + 1.0, wall_height, 1.0), _grey)
+	_box(Vector3(hx + 0.5, wall_height * 0.5, 0.0), Vector3(1.0, wall_height, room_width + 2.0), _grey)
+	# accent trim along the open doorway so each biome room is recognisable at a glance
+	_box(Vector3(-hx + 0.2, 0.05, 0.0), Vector3(0.4, 0.1, room_width), _accent, false)
+	_box(Vector3(-hx + 0.2, wall_height - 1.0, -hz + 0.2), Vector3(0.4, 2.0, 0.4), _accent, false)
+	# pillars / low cover to test line-of-sight, parries and the Boar's wall concussion
+	for pz: float in [-6.0, 6.0]:
+		_box(Vector3(6.0, 2.0, pz), Vector3(2.0, 4.0, 2.0), _grey)
+	_box(Vector3(12.0, 0.6, 0.0), Vector3(1.0, 1.2, 5.0), _grey)
 	var info: Dictionary = BIOMES[clampi(biome_index, 0, BIOMES.size() - 1)]
-	_label(Vector3(0.0, 7.0, h - 1.0), "TEST ROOM — " + String(info["name"]), col, 64)
-	_label(Vector3(0.0, 5.5, h - 1.0), "[BACKSPACE] stop test / clear room", Color(1.0, 0.8, 0.8), 36)
+	_label(Vector3(-hx + 3.0, 7.5, 0.0), "TEST ROOM — " + String(info["name"]), col, 64)
+	_label(Vector3(-hx + 3.0, 6.0, 0.0), "[BACKSPACE] stop test / clear room", Color(1.0, 0.8, 0.8), 36)
 
 func _build_pads(info: Dictionary, col: Color) -> void:
 	var kinds: Array = info["kinds"] as Array
-	var h: float = room_size * 0.5
+	var hx: float = room_depth * 0.5
 	if kinds.is_empty():
-		_label(Vector3(0.0, 3.0, -h + 4.0), "Mountain 3 enemies are not built yet.\nThis room will hold the Gargoyles and the Stone Archdemon.", Color(0.8, 0.8, 0.8), 36)
+		_label(Vector3(0.0, 3.0, 0.0), "Mountain 3 enemies are not built yet.\nThis room will hold the Gargoyles and the Stone Archdemon.", Color(0.8, 0.8, 0.8), 36)
 	var total: int = kinds.size() + 2
-	var start_x: float = -float(total - 1) * 0.5 * pad_spacing
+	var start_z: float = -float(total - 1) * 0.5 * pad_spacing
+	var px: float = -hx + 5.0
 	var idx: int = 0
 	for kv: Variant in kinds:
 		var k: int = int(kv)
-		_make_pad(Vector3(start_x + float(idx) * pad_spacing, 0.0, -h + 3.0), FoundryEnemy.KIND_NAMES[k], col, k)
+		_make_pad(Vector3(px, 0.0, start_z + float(idx) * pad_spacing), FoundryEnemy.KIND_NAMES[k], col, k)
 		idx += 1
-	_make_pad(Vector3(start_x + float(idx) * pad_spacing, 0.0, -h + 3.0), "SPAWN ALL", Color(1.0, 1.0, 0.5), -1)
+	_make_pad(Vector3(px, 0.0, start_z + float(idx) * pad_spacing), "SPAWN ALL", Color(1.0, 1.0, 0.5), -1)
 	idx += 1
-	_make_pad(Vector3(start_x + float(idx) * pad_spacing, 0.0, -h + 3.0), "CLEAR ROOM", Color(1.0, 0.4, 0.4), -2)
+	_make_pad(Vector3(px, 0.0, start_z + float(idx) * pad_spacing), "CLEAR ROOM", Color(1.0, 0.4, 0.4), -2)
 
 func _make_pad(pos: Vector3, text: String, col: Color, kind_id: int) -> void:
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
 	mat.albedo_color = col
 	mat.emission_enabled = true
 	mat.emission = col * 0.6
-	_box(pos + Vector3(0.0, 0.05, 0.0), Vector3(3.0, 0.1, 3.0), mat, false)
-	_label(pos + Vector3(0.0, 2.2, 0.0), text, col, 30)
+	_box(pos + Vector3(0.0, 0.05, 0.0), Vector3(pad_size, 0.1, pad_size), mat, false)
+	_label(pos + Vector3(0.0, 2.0, 0.0), text, col, 22)
 	var area: Area3D = Area3D.new()
 	area.position = pos + Vector3(0.0, 0.8, 0.0)
 	area.collision_layer = 0
 	area.collision_mask = 2
 	var cs: CollisionShape3D = CollisionShape3D.new()
 	var shp: BoxShape3D = BoxShape3D.new()
-	shp.size = Vector3(2.8, 1.8, 2.8)
+	shp.size = Vector3(pad_size - 0.2, 1.8, pad_size - 0.2)
 	cs.shape = shp
 	area.add_child(cs)
 	add_child(area)
 	area.body_entered.connect(_on_pad.bind(kind_id))
 	_pads.append(area)
 	_pad_kinds.append(kind_id)
-
-func _build_teleports(info: Dictionary, col: Color) -> void:
-	var h: float = room_size * 0.5
-	# return pad inside the room
-	_make_tele_pad(self, Vector3(0.0, 0.0, h - 3.0), "RETURN TO GYM", Color(0.7, 0.7, 1.0), gym_return_pos)
-	# entry pad in the Movement Gym, parented to the world next to the gym content
-	var entry: Node3D = Node3D.new()
-	entry.name = "TestRoomEntry_%d" % biome_index
-	entry.position = gym_entry_pos
-	_make_tele_pad(entry, Vector3.ZERO, "TEST ROOM\n" + String(info["name"]), col, global_position + Vector3(0.0, 0.5, h - 8.0))
-	get_parent().add_child.call_deferred(entry)
-
-func _make_tele_pad(parent: Node3D, local_pos: Vector3, text: String, col: Color, dest: Vector3) -> void:
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = col
-	mat.emission_enabled = true
-	mat.emission = col * 0.6
-	var vis: CSGBox3D = CSGBox3D.new()
-	vis.size = Vector3(3.0, 0.1, 3.0)
-	vis.position = local_pos + Vector3(0.0, 0.05, 0.0)
-	vis.material = mat
-	parent.add_child(vis)
-	var l: Label3D = Label3D.new()
-	l.position = local_pos + Vector3(0.0, 2.4, 0.0)
-	l.text = text
-	l.modulate = col
-	l.font_size = 30
-	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	l.outline_size = 8
-	parent.add_child(l)
-	var area: Area3D = Area3D.new()
-	area.position = local_pos + Vector3(0.0, 0.8, 0.0)
-	area.collision_layer = 0
-	area.collision_mask = 2
-	var cs: CollisionShape3D = CollisionShape3D.new()
-	var shp: BoxShape3D = BoxShape3D.new()
-	shp.size = Vector3(2.8, 1.8, 2.8)
-	cs.shape = shp
-	area.add_child(cs)
-	parent.add_child(area)
-	area.body_entered.connect(_on_teleport.bind(dest))
-
-func _on_teleport(body: Node3D, dest: Vector3) -> void:
-	var p: PlayerController = body as PlayerController
-	if p == null or not p.is_multiplayer_authority():
-		return
-	p.global_position = dest
-	p.velocity = Vector3.ZERO
 
 # ---- server-side spawning --------------------------------------------------------------------
 
@@ -219,7 +172,7 @@ func _spawn_kind(k: int) -> void:
 	var nm: String = "R%d" % _seq
 	_live[k] = nm
 	var ang: float = randf() * TAU
-	var pos: Vector3 = global_position + Vector3(cos(ang) * 3.0, 0.05, -2.0 + sin(ang) * 3.0)
+	var pos: Vector3 = global_position + Vector3(8.0 + cos(ang) * 3.0, 0.05, sin(ang) * 3.0)
 	if k >= FoundryEnemy.Kind.HAWK and k != FoundryEnemy.Kind.FABRICATOR:
 		pos.y += 2.0
 	if multiplayer.has_multiplayer_peer():
