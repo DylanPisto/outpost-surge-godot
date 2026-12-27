@@ -9,8 +9,15 @@ extends CharacterBody3D
 @export var patrol_axis: Vector3 = Vector3.RIGHT
 @export var is_heavy: bool = false
 
+@export_group("Shared Debuffs (Step 1)")
+@export var corruption_duration: float = 6.0
+@export var corruption_damage_mult: float = 1.25
+
 var health: float = 250.0
 var stagger_timer: float = 0.0
+var corruption_time_left: float = 0.0
+var aggro_table: Dictionary = {} # int peer_id -> float threat
+var top_threat_peer: int = 0
 
 var _origin_pos: Vector3 = Vector3.ZERO
 var _patrol_phase: float = 0.0
@@ -18,6 +25,7 @@ var _time_since_hit: float = 10.0
 var _time_since_depleted: float = 10.0
 var _flash_timer: float = 0.0
 var _was_crit: bool = false
+var _pos_sync_accum: float = 0.0
 
 var _torso_mat: StandardMaterial3D
 var _head_mat: StandardMaterial3D
@@ -89,8 +97,49 @@ func _build_capsule() -> void:
 	add_child(_hp_label)
 	_update_label()
 
-func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool = false, stagger_sec: float = 0.0, hit_pos: Vector3 = Vector3.ZERO) -> void:
+func _is_authority_host() -> bool:
+	return not multiplayer.has_multiplayer_peer() or multiplayer.is_server()
+
+func apply_corruption(duration: float = -1.0) -> void:
+	if not _is_authority_host():
+		return
+	var dur: float = duration if duration > 0.0 else corruption_duration
+	corruption_time_left = maxf(corruption_time_left, dur)
+	_broadcast_status()
+	_emit_popup(global_position + Vector3(0.0, 2.6, 0.0), "CORRUPTED (+25%)", Color(0.76, 0.34, 1.0))
+
+func add_threat(peer_id: int, amount: float) -> void:
+	if not _is_authority_host() or peer_id <= 0 or amount <= 0.0:
+		return
+	var prev: float = float(aggro_table.get(peer_id, 0.0))
+	aggro_table[peer_id] = prev + amount
+	var next_top: int = get_highest_threat_peer()
+	if next_top != top_threat_peer:
+		top_threat_peer = next_top
+		_broadcast_status()
+
+func get_highest_threat_peer() -> int:
+	var best_peer: int = 0
+	var best_val: float = -1.0
+	for key: Variant in aggro_table.keys():
+		var pid: int = int(key)
+		var val: float = float(aggro_table[key])
+		if val > best_val:
+			best_val = val
+			best_peer = pid
+	return best_peer
+
+func reset_aggro() -> void:
+	aggro_table.clear()
+	top_threat_peer = 0
+
+func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool = false, stagger_sec: float = 0.0, hit_pos: Vector3 = Vector3.ZERO, attacker_peer: int = 0) -> void:
+	if not _is_authority_host():
+		return
 	var final_dmg: float = amount * (1.5 if is_crit else 1.0)
+	if corruption_time_left > 0.0:
+		final_dmg *= corruption_damage_mult
+
 	var was_alive: bool = health > 0.01
 	health = maxf(0.0, health - final_dmg)
 	_time_since_hit = 0.0
@@ -102,45 +151,72 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 		stagger_timer = stagger_sec
 	velocity += impulse * (0.45 if is_heavy else 1.0)
 
+	if attacker_peer > 0 and final_dmg > 0.0:
+		add_threat(attacker_peer, final_dmg)
+
 	var pop_pos: Vector3 = hit_pos if hit_pos != Vector3.ZERO else (global_position + Vector3(0.0, 1.8, 0.0))
-	var pop_col: Color = Color(1.0, 0.45, 0.15) if is_crit else Color(0.95, 0.98, 1.0)
+	var pop_col: Color = Color(0.82, 0.42, 1.0) if corruption_time_left > 0.0 else (Color(1.0, 0.45, 0.15) if is_crit else Color(0.95, 0.98, 1.0))
 	var pop_txt: String = "%d!" % roundi(final_dmg) if is_crit else "%d" % roundi(final_dmg)
 	if final_dmg > 0.1:
-		VfxManager.spawn_popup(get_parent(), pop_pos, pop_txt, pop_col)
+		_emit_popup(pop_pos, pop_txt, pop_col)
 	if stagger_sec > 0.4:
-		VfxManager.spawn_popup(get_parent(), global_position + Vector3(0.0, 2.35, 0.0), "STAGGERED!", Color(1.0, 0.85, 0.25))
-	_update_label()
+		_emit_popup(global_position + Vector3(0.0, 2.35, 0.0), "STAGGERED!", Color(1.0, 0.85, 0.25))
+
+	_broadcast_status()
+
+func _emit_popup(pos: Vector3, text: String, color: Color) -> void:
+	if multiplayer.has_multiplayer_peer():
+		_spawn_popup_rpc.rpc(pos, text, color)
+	else:
+		_spawn_popup_rpc(pos, text, color)
 
 func is_point_crit(world_hit_pos: Vector3) -> bool:
 	return (world_hit_pos.y - global_position.y) >= _weakpoint_y
 
 func _physics_process(delta: float) -> void:
-	_time_since_hit += delta
-	if health <= 0.01:
-		_time_since_depleted += delta
-		if _time_since_depleted >= reset_after_seconds:
-			health = max_health
-			position = _origin_pos
-			velocity = Vector3.ZERO
-			_update_label()
-	elif _time_since_hit >= 2.8 and health < max_health:
-		health = minf(max_health, health + max_health * 0.9 * delta)
-		_update_label()
-
-	if stagger_timer > 0.0:
-		stagger_timer = maxf(0.0, stagger_timer - delta)
-		if stagger_timer <= 0.0:
-			_update_label()
-
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(0.0, _flash_timer - delta)
 		_torso_mat.albedo_color = Color(1.0, 0.55, 0.22) if _was_crit else Color(0.95, 0.96, 0.98)
+	elif corruption_time_left > 0.0:
+		_torso_mat.albedo_color = Color(0.56, 0.26, 0.78)
 	elif stagger_timer > 0.0:
 		_torso_mat.albedo_color = Color(1.0, 0.80, 0.22)
 	elif health <= 0.01:
 		_torso_mat.albedo_color = Color(0.24, 0.26, 0.30)
 	else:
 		_torso_mat.albedo_color = Color(0.54, 0.46, 0.38) if is_heavy else Color(0.45, 0.48, 0.53)
+
+	if not _is_authority_host():
+		return
+
+	var status_dirty: bool = false
+	_time_since_hit += delta
+	if corruption_time_left > 0.0:
+		corruption_time_left = maxf(0.0, corruption_time_left - delta)
+		if corruption_time_left <= 0.0:
+			status_dirty = true
+
+	if health <= 0.01:
+		_time_since_depleted += delta
+		if _time_since_depleted >= reset_after_seconds:
+			health = max_health
+			position = _origin_pos
+			velocity = Vector3.ZERO
+			corruption_time_left = 0.0
+			stagger_timer = 0.0
+			reset_aggro()
+			status_dirty = true
+	elif _time_since_hit >= 2.8 and health < max_health:
+		health = minf(max_health, health + max_health * 0.9 * delta)
+		status_dirty = true
+
+	if stagger_timer > 0.0:
+		stagger_timer = maxf(0.0, stagger_timer - delta)
+		if stagger_timer <= 0.0:
+			status_dirty = true
+
+	if status_dirty:
+		_broadcast_status()
 
 	if not is_on_floor():
 		velocity.y -= _gravity * delta
@@ -162,9 +238,51 @@ func _physics_process(delta: float) -> void:
 
 	move_and_slide()
 
+	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
+		_pos_sync_accum += delta
+		if _pos_sync_accum >= 0.05:
+			_pos_sync_accum = 0.0
+			_sync_transform_rpc.rpc(position)
+
+func _broadcast_status() -> void:
+	if multiplayer.has_multiplayer_peer():
+		_sync_status_rpc.rpc(health, stagger_timer, corruption_time_left, top_threat_peer, _flash_timer > 0.0, _was_crit)
+	else:
+		_update_label()
+
+@rpc("authority", "call_local", "reliable")
+func _sync_status_rpc(new_hp: float, new_stagger: float, new_corruption: float, new_top_peer: int, hit_flash: bool, crit_flash: bool) -> void:
+	health = new_hp
+	stagger_timer = new_stagger
+	corruption_time_left = new_corruption
+	top_threat_peer = new_top_peer
+	if hit_flash:
+		_flash_timer = 0.10
+		_was_crit = crit_flash
+	_update_label()
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _sync_transform_rpc(new_pos: Vector3) -> void:
+	position = new_pos
+
+@rpc("authority", "call_local", "reliable")
+func _spawn_popup_rpc(pos: Vector3, text: String, color: Color) -> void:
+	VfxManager.spawn_popup(get_parent(), pos, text, color)
+
 func _update_label() -> void:
 	if _hp_label == null:
 		return
-	var stg: String = " [STAGGER]" if stagger_timer > 0.0 else ""
-	_hp_label.text = "%s\n%d / %d%s" % [dummy_name, roundi(health), roundi(max_health), stg]
-	_hp_label.modulate = Color(1.0, 0.85, 0.25) if stagger_timer > 0.0 else Color(0.92, 0.96, 1.0)
+	var tags: String = ""
+	if stagger_timer > 0.0:
+		tags += " [STAGGER]"
+	if corruption_time_left > 0.0:
+		tags += " [CORRUPT %.1fs]" % corruption_time_left
+	if top_threat_peer > 0:
+		tags += " [AGGRO P#%d]" % top_threat_peer
+	_hp_label.text = "%s\n%d / %d%s" % [dummy_name, roundi(health), roundi(max_health), tags]
+	if corruption_time_left > 0.0:
+		_hp_label.modulate = Color(0.84, 0.50, 1.0)
+	elif stagger_timer > 0.0:
+		_hp_label.modulate = Color(1.0, 0.85, 0.25)
+	else:
+		_hp_label.modulate = Color(0.92, 0.96, 1.0)

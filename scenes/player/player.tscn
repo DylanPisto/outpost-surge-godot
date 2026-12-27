@@ -29,6 +29,24 @@ properties/3/replication_mode = 2
 properties/4/path = NodePath(".:hero_id")
 properties/4/spawn = true
 properties/4/replication_mode = 2
+properties/5/path = NodePath(".:is_blocking")
+properties/5/spawn = true
+properties/5/replication_mode = 2
+properties/6/path = NodePath(".:overshield")
+properties/6/spawn = true
+properties/6/replication_mode = 2
+properties/7/path = NodePath(".:hp")
+properties/7/spawn = true
+properties/7/replication_mode = 2
+properties/8/path = NodePath(".:is_enraged")
+properties/8/spawn = true
+properties/8/replication_mode = 2
+properties/9/path = NodePath(".:is_smoke_mode")
+properties/9/spawn = true
+properties/9/replication_mode = 2
+properties/10/path = NodePath(".:is_wraith_smoke")
+properties/10/spawn = true
+properties/10/replication_mode = 2
 
 [node name="Player" type="CharacterBody3D"]
 floor_max_angle = 0.872665
@@ -243,7 +261,7 @@ anchors_preset = 2
 anchor_top = 1.0
 anchor_bottom = 1.0
 offset_left = 18.0
-offset_top = -148.0
+offset_top = -176.0
 offset_right = 340.0
 offset_bottom = -18.0
 grow_vertical = 0
@@ -251,6 +269,19 @@ grow_vertical = 0
 [node name="VBox" type="VBoxContainer" parent="PlayerHud/BottomLeft"]
 layout_mode = 2
 theme_override_constants/separation = 5
+
+[node name="OvershieldLabel" type="Label" parent="PlayerHud/BottomLeft/VBox"]
+visible = false
+layout_mode = 2
+text = "OVERSHIELD 0"
+
+[node name="OvershieldBar" type="ProgressBar" parent="PlayerHud/BottomLeft/VBox"]
+visible = false
+custom_minimum_size = Vector2(0, 10)
+layout_mode = 2
+max_value = 100.0
+value = 0.0
+show_percentage = false
 
 [node name="HpLabel" type="Label" parent="PlayerHud/BottomLeft/VBox"]
 layout_mode = 2

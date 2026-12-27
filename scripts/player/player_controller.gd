@@ -6,6 +6,12 @@ enum State { NORMAL, SLIDING, MANTLING }
 @export_group("Sync State")
 @export var state: int = State.NORMAL
 @export var hero_id: int = 1 # 0=Vanguard (Tank), 1=Phantom (DPS), 2=Aegis (Healer)
+@export var is_blocking: bool = false
+@export var overshield: float = 0.0
+@export var hp: float = 105.0
+@export var is_enraged: bool = false
+@export var is_smoke_mode: bool = false
+@export var is_wraith_smoke: bool = false
 
 @export_group("Core Movement")
 @export var walk_speed: float = 7.2
@@ -56,9 +62,9 @@ enum State { NORMAL, SLIDING, MANTLING }
 @export var mantle_forward_offset: float = 0.22
 @export var mantle_exit_speed: float = 4.6
 
-@export_group("Combat & Defense (Abilities Spec)")
+@export_group("Combat & Defense (Step 1)")
 @export var melee_cd: float = 1.8
-@export var melee_lunge_speed: float = 13.0
+@export var melee_lunge_distance: float = 3.5
 @export var melee_range: float = 3.0
 @export var melee_arc_deg: float = 60.0
 @export var melee_dmg: float = 48.0
@@ -109,6 +115,8 @@ enum State { NORMAL, SLIDING, MANTLING }
 @onready var stamina_bar_2: ProgressBar = $PlayerHud/ReticleAnchor/DeadlockStamina/StaminaRow/Bar2
 @onready var stamina_bar_3: ProgressBar = $PlayerHud/ReticleAnchor/DeadlockStamina/StaminaRow/Bar3
 @onready var stamina_hint: Label = $PlayerHud/ReticleAnchor/DeadlockStamina/StaminaHint
+@onready var overshield_label: Label = $PlayerHud/BottomLeft/VBox/OvershieldLabel
+@onready var overshield_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/OvershieldBar
 @onready var hp_label: Label = $PlayerHud/BottomLeft/VBox/HpLabel
 @onready var hp_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/HpBar
 @onready var melee_label: Label = $PlayerHud/BottomLeft/VBox/MeleeLabel
@@ -119,13 +127,17 @@ enum State { NORMAL, SLIDING, MANTLING }
 
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 20.0) as float
 var hero: Dictionary = {}
-var hp: float = 105.0
 var max_hp: float = 105.0
 var ammo: int = 36
 var max_ammo: int = 36
 var reloading: bool = false
 var reload_left: float = 0.0
 var shot_cd: float = 0.0
+
+var overshield_time_left: float = 0.0
+var overshield_max_display: float = 100.0
+var is_shield_slamming: bool = false
+var is_bullet_tempest: bool = false
 
 var stamina_bars: float = 3.0
 var _stamina_delay_timer: float = 0.0
@@ -145,9 +157,11 @@ var _land_dip: float = 0.0
 var _step_visual_offset: float = 0.0
 
 var melee_cd_left: float = 0.0
+var _server_melee_cd_left: float = 0.0
 var parry_window_left: float = 0.0
+var _server_parry_left: float = 0.0
 var parry_cd_left: float = 0.0
-var is_blocking: bool = false
+var _server_parry_cd_left: float = 0.0
 var shield_meter: float = 500.0
 var block_regen_delay_left: float = 0.0
 var block_lockout_left: float = 0.0
@@ -202,6 +216,9 @@ func _ready() -> void:
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	_update_hud()
 
+func _is_server_or_solo() -> bool:
+	return not multiplayer.has_multiplayer_peer() or multiplayer.is_server()
+
 func _setup_fx_materials() -> void:
 	var b_mat: StandardMaterial3D = StandardMaterial3D.new()
 	b_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -252,6 +269,7 @@ func select_hero(new_id: int) -> void:
 	reload_left = 0.0
 	is_blocking = false
 	parry_window_left = 0.0
+	_hitstop_left = 0.0
 	shield_meter = shield_meter_max
 	block_lockout_left = 0.0
 	_rebuild_hero_model()
@@ -259,24 +277,23 @@ func select_hero(new_id: int) -> void:
 
 func _rebuild_hero_model() -> void:
 	_loaded_hero_id = hero_id
+	hero = HeroRoster.get_hero(hero_id)
+	max_hp = float(hero["hp"])
 	for child: Node in visual_root.get_children():
 		child.queue_free()
 
-	var current_hero: Dictionary = HeroRoster.get_hero(hero_id)
-	var glb_path: String = str(current_hero["glb"])
-	var model_scale: float = float(current_hero.get("model_scale", 1.0))
+	var glb_path: String = str(hero["glb"])
+	var model_scale: float = float(hero.get("model_scale", 1.0))
 	if ResourceLoader.exists(glb_path):
 		var packed: PackedScene = load(glb_path) as PackedScene
 		if packed != null:
 			var inst: Node3D = packed.instantiate() as Node3D
 			if inst != null:
-				# glTF hero + weapons face +Z; rotate PI to face -Z forward along look direction
 				inst.rotation.y = PI
 				inst.scale = Vector3.ONE * model_scale
 				visual_root.add_child(inst)
 				return
 
-	# Clean colored fallback capsule if asset missing
 	var mi: MeshInstance3D = MeshInstance3D.new()
 	var cap: CapsuleMesh = CapsuleMesh.new()
 	cap.radius = 0.4
@@ -284,7 +301,7 @@ func _rebuild_hero_model() -> void:
 	mi.mesh = cap
 	mi.position = Vector3(0.0, 0.9, 0.0)
 	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = current_hero["color"] as Color
+	mat.albedo_color = hero["color"] as Color
 	mi.material_override = mat
 	visual_root.add_child(mi)
 
@@ -293,12 +310,17 @@ func _reset_gym_state() -> void:
 	velocity = Vector3.ZERO
 	state = State.NORMAL
 	hp = max_hp
+	overshield = 0.0
+	overshield_time_left = 0.0
 	stamina_bars = max_stamina_bars
 	ammo = max_ammo
 	reloading = false
 	melee_cd_left = 0.0
+	_server_melee_cd_left = 0.0
 	parry_window_left = 0.0
+	_server_parry_left = 0.0
 	parry_cd_left = 0.0
+	_server_parry_cd_left = 0.0
 	is_blocking = false
 	shield_meter = shield_meter_max
 	block_lockout_left = 0.0
@@ -316,11 +338,21 @@ func apply_bounce_impulse(impulse: Vector3) -> void:
 	_fov_pulse = maxf(_fov_pulse, 5.0)
 	_trigger_callout("BOUNCE PAD!")
 
+func grant_overshield(amount: float, duration: float) -> void:
+	if not _is_server_or_solo():
+		return
+	overshield = maxf(overshield, amount)
+	overshield_time_left = maxf(overshield_time_left, duration)
+	overshield_max_display = maxf(overshield_max_display, overshield)
+	if is_multiplayer_authority():
+		_trigger_callout("OVERSHIELD +%d" % roundi(amount))
+	elif multiplayer.has_multiplayer_peer():
+		_client_callout_rpc.rpc_id(get_multiplayer_authority(), "OVERSHIELD +%d" % roundi(amount))
+
 func _process(delta: float) -> void:
 	if _loaded_hero_id != hero_id:
 		_rebuild_hero_model()
 
-	# Smooth visual pose on both local & remote co-op players from synced state
 	var target_scale_y: float = 0.65 if state == State.SLIDING else 1.0
 	var target_tilt_x: float = 0.45 if state == State.SLIDING else (-0.22 if state == State.MANTLING else 0.0)
 	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, minf(1.0, delta * 14.0))
@@ -364,6 +396,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		head.rotation.x = _head_pitch
 
 func _physics_process(delta: float) -> void:
+	# Server ticks authoritative Overshield, ShieldMeter regen, & Parry/Melee timers for ALL players
+	if _is_server_or_solo():
+		_tick_server_combat_timers(delta)
+
 	if not is_multiplayer_authority():
 		return
 
@@ -373,7 +409,7 @@ func _physics_process(delta: float) -> void:
 		_update_hud()
 		return
 
-	_tick_timers(delta)
+	_tick_local_timers(delta)
 
 	if Input.is_action_just_pressed("jump"):
 		_jump_buffer_timer = jump_buffer_time
@@ -432,6 +468,28 @@ func _physics_process(delta: float) -> void:
 
 	_update_camera_feel(delta)
 	_update_hud()
+
+func _tick_server_combat_timers(delta: float) -> void:
+	if overshield_time_left > 0.0:
+		overshield_time_left = maxf(0.0, overshield_time_left - delta)
+		if overshield_time_left <= 0.0:
+			overshield = 0.0
+	if _server_melee_cd_left > 0.0:
+		_server_melee_cd_left = maxf(0.0, _server_melee_cd_left - delta)
+	if _server_parry_cd_left > 0.0:
+		_server_parry_cd_left = maxf(0.0, _server_parry_cd_left - delta)
+	if _server_parry_left > 0.0:
+		_server_parry_left = maxf(0.0, _server_parry_left - delta)
+		if _server_parry_left <= 0.0:
+			_server_parry_cd_left = parry_whiff_cd
+
+	if block_lockout_left > 0.0:
+		block_lockout_left = maxf(0.0, block_lockout_left - delta)
+	elif not is_blocking and shield_meter < shield_meter_max:
+		if block_regen_delay_left > 0.0:
+			block_regen_delay_left = maxf(0.0, block_regen_delay_left - delta)
+		else:
+			shield_meter = minf(shield_meter_max, shield_meter + shield_regen_rate * delta)
 
 func _try_step_up(pre_pos: Vector3, pre_vel: Vector3, was_grounded: bool, delta: float) -> void:
 	if state == State.MANTLING or max_step_height <= 0.01:
@@ -496,7 +554,15 @@ func consume_stamina(cost: float) -> bool:
 	_stamina_delay_timer = stamina_regen_delay
 	return true
 
-func _tick_timers(delta: float) -> void:
+func consume_ammo(amount: int = 1) -> bool:
+	if state == State.SLIDING:
+		return true
+	if ammo < amount:
+		return false
+	ammo -= amount
+	return true
+
+func _tick_local_timers(delta: float) -> void:
 	if _stamina_delay_timer > 0.0:
 		_stamina_delay_timer = maxf(0.0, _stamina_delay_timer - delta)
 	elif stamina_bars < max_stamina_bars:
@@ -518,14 +584,6 @@ func _tick_timers(delta: float) -> void:
 			_trigger_callout("PARRY WHIFF (%.1fs CD)" % parry_whiff_cd)
 			VfxManager.spawn_popup(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "PARRY WHIFF", Color(0.58, 0.64, 0.72))
 
-	if block_lockout_left > 0.0:
-		block_lockout_left = maxf(0.0, block_lockout_left - delta)
-	elif not is_blocking and shield_meter < shield_meter_max:
-		if block_regen_delay_left > 0.0:
-			block_regen_delay_left = maxf(0.0, block_regen_delay_left - delta)
-		else:
-			shield_meter = minf(shield_meter_max, shield_meter + shield_regen_rate * delta)
-
 	if reloading:
 		reload_left -= delta
 		if reload_left <= 0.0:
@@ -542,13 +600,19 @@ func _tick_timers(delta: float) -> void:
 	if _parry_flash_timer > 0.0:
 		_parry_flash_timer = maxf(0.0, _parry_flash_timer - delta)
 
+func _is_secondary_pressed() -> bool:
+	return Input.is_action_pressed("secondary_fire") or Input.is_action_pressed("defense")
+
+func _is_secondary_just_pressed() -> bool:
+	return Input.is_action_just_pressed("secondary_fire") or Input.is_action_just_pressed("defense")
+
 func _handle_combat_inputs() -> void:
 	if Input.is_action_just_pressed("melee") and melee_cd_left <= 0.01:
 		_perform_melee()
 
 	var def_type: String = str(hero.get("defense", "parry"))
 	if def_type == "block":
-		var wants_block: bool = Input.is_action_pressed("defense") and block_lockout_left <= 0.01 and shield_meter > 0.5 and state != State.SLIDING
+		var wants_block: bool = _is_secondary_pressed() and block_lockout_left <= 0.01 and shield_meter > 0.5 and state != State.SLIDING
 		if is_blocking and not wants_block:
 			block_regen_delay_left = shield_regen_delay
 		is_blocking = wants_block
@@ -556,8 +620,12 @@ func _handle_combat_inputs() -> void:
 			block_regen_delay_left = shield_regen_delay
 	else:
 		is_blocking = false
-		if Input.is_action_just_pressed("defense") and parry_cd_left <= 0.01 and parry_window_left <= 0.01:
+		if _is_secondary_just_pressed() and parry_cd_left <= 0.01 and parry_window_left <= 0.01:
 			parry_window_left = parry_window
+			if multiplayer.has_multiplayer_peer():
+				_server_start_parry_rpc.rpc_id(1)
+			else:
+				_server_start_parry_rpc()
 			VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.36, 0.95, 1.0), 0.25, 1.5, 0.18)
 
 	if Input.is_action_just_pressed("reload") and not reloading and ammo < max_ammo:
@@ -813,19 +881,46 @@ func _finish_mantle() -> void:
 			velocity.z = fwd.z * mantle_exit_speed
 
 func _perform_melee() -> void:
+	if is_shield_slamming or is_bullet_tempest:
+		return
 	reloading = false
 	melee_cd_left = melee_cd
 	var fwd: Vector3 = -global_transform.basis.z
 	fwd.y = 0.0
 	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
 
+	# Client-predicted [3.5m] forward lunge
 	var cur_h: float = Vector2(velocity.x, velocity.z).length()
-	var lunge: float = maxf(cur_h, melee_lunge_speed)
-	velocity.x = fwd.x * lunge
-	velocity.z = fwd.z * lunge
+	var lunge_speed: float = maxf(cur_h, melee_lunge_distance * 3.8)
+	velocity.x = fwd.x * lunge_speed
+	velocity.z = fwd.z * lunge_speed
 	_fov_pulse = maxf(_fov_pulse, 3.5)
 
-	var is_bash: bool = (hero_id == 0) and (is_blocking or _dash_timer > 0.0 or state == State.SLIDING or cur_h >= 7.0)
+	var is_bash: bool = (hero_id == 0) and (is_blocking or Input.is_action_pressed("sprint") or _dash_timer > 0.0 or state == State.SLIDING)
+	var speed_ratio: float = clampf(cur_h / maxf(1.0, sprint_speed), 0.0, 1.5)
+	var cone_r: float = lerpf(bash_min_radius, bash_max_radius, speed_ratio) if is_bash else melee_range
+	var hero_col: Color = hero.get("color", Color.WHITE) as Color
+	VfxManager.spawn_cone_arc(get_parent(), global_position + Vector3(0.0, 1.05, 0.0), fwd, cone_r, melee_arc_deg, Color(1.0, 0.68, 0.20) if is_bash else hero_col, 0.22)
+
+	if multiplayer.has_multiplayer_peer():
+		_server_request_melee_rpc.rpc_id(1, global_position, fwd, cur_h, is_bash)
+	else:
+		_server_request_melee_rpc(global_position, fwd, cur_h, is_bash)
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_request_melee_rpc(origin: Vector3, fwd: Vector3, cur_h: float, is_bash: bool) -> void:
+	if not _is_server_or_solo():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 1
+	if sender_id == 0:
+		sender_id = get_multiplayer_authority()
+	if _server_melee_cd_left > 0.05 or is_shield_slamming or is_bullet_tempest:
+		return
+	_server_melee_cd_left = melee_cd * 0.9
+
+	var flat_fwd: Vector3 = Vector3(fwd.x, 0.0, fwd.z).normalized()
+	if flat_fwd.length_squared() < 0.001:
+		flat_fwd = Vector3.FORWARD
 	var speed_ratio: float = clampf(cur_h / maxf(1.0, sprint_speed), 0.0, 1.5)
 	var cone_r: float = lerpf(bash_min_radius, bash_max_radius, speed_ratio) if is_bash else melee_range
 	var dmg: float = lerpf(bash_min_dmg, bash_max_dmg, speed_ratio) if is_bash else melee_dmg
@@ -833,26 +928,46 @@ func _perform_melee() -> void:
 	if is_bash:
 		min_dot *= 0.65
 
+	# Server-authoritative PhysicsDirectSpaceState3D shape query
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var shape_q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+	var sphere: SphereShape3D = SphereShape3D.new()
+	sphere.radius = cone_r + 0.5
+	shape_q.shape = sphere
+	shape_q.transform = Transform3D(Basis.IDENTITY, origin + Vector3(0.0, 1.0, 0.0))
+	shape_q.exclude = [get_rid()]
+	var results: Array[Dictionary] = space.intersect_shape(shape_q, 32)
+
+	var hit_ids: Dictionary = {}
 	var hits: int = 0
-	for node: Node in get_tree().get_nodes_in_group("dummy"):
-		if not (node is Node3D) or not is_instance_valid(node):
+	for res: Dictionary in results:
+		var col: Object = res.get("collider")
+		if col == null or not (col is Node3D) or not col.has_method("take_damage"):
 			continue
-		var dpos: Vector3 = (node as Node3D).global_position
-		var to_d: Vector3 = Vector3(dpos.x - global_position.x, 0.0, dpos.z - global_position.z)
+		var iid: int = col.get_instance_id()
+		if hit_ids.has(iid):
+			continue
+		var dpos: Vector3 = (col as Node3D).global_position
+		var to_d: Vector3 = Vector3(dpos.x - origin.x, 0.0, dpos.z - origin.z)
 		var dist: float = to_d.length()
-		if dist > cone_r + 0.6 or absf(dpos.y - global_position.y) > 2.8:
+		if dist > cone_r + 0.6 or absf(dpos.y - origin.y) > 2.8:
 			continue
-		var dot: float = to_d.normalized().dot(fwd) if dist > 0.05 else 1.0
+		var dot: float = to_d.normalized().dot(flat_fwd) if dist > 0.05 else 1.0
 		if dist > 1.1 and dot < min_dot:
 			continue
-		var kb_dir: Vector3 = to_d.normalized() if dist > 0.05 else fwd
+		hit_ids[iid] = true
+		var kb_dir: Vector3 = to_d.normalized() if dist > 0.05 else flat_fwd
 		var kb_spd: float = (14.5 + 8.0 * speed_ratio) if is_bash else 12.0
-		node.call("take_damage", dmg, kb_dir * kb_spd + Vector3(0.0, 3.2, 0.0), false, 1.2 if is_bash else 0.35, dpos + Vector3(0.0, 1.1, 0.0))
+		col.call("take_damage", dmg, kb_dir * kb_spd + Vector3(0.0, 3.2, 0.0), false, 1.2 if is_bash else 0.35, dpos + Vector3(0.0, 1.1, 0.0), sender_id)
 		hits += 1
 
-	var hero_col: Color = hero["color"] as Color
-	var fx_col: Color = Color(1.0, 0.68, 0.20) if is_bash else (Color(1.0, 0.88, 0.32) if hits > 0 else hero_col)
-	VfxManager.spawn_cone_arc(get_parent(), global_position + Vector3(0.0, 1.05, 0.0), fwd, cone_r, melee_arc_deg, fx_col, 0.22)
+	if multiplayer.has_multiplayer_peer():
+		_client_melee_confirm_rpc.rpc_id(sender_id, hits, is_bash, cone_r, dmg)
+	else:
+		_client_melee_confirm_rpc(hits, is_bash, cone_r, dmg)
+
+@rpc("authority", "call_local", "reliable")
+func _client_melee_confirm_rpc(hits: int, is_bash: bool, cone_r: float, dmg: float) -> void:
 	if is_bash:
 		_trigger_callout("SHIELD BASH (%.1fm · %d DMG)" % [cone_r, roundi(dmg)])
 	elif hits > 0:
@@ -867,13 +982,10 @@ func _start_reload() -> void:
 	reload_left = float(hero["reload"])
 
 func _fire_weapon() -> void:
-	var infinite_slide: bool = (state == State.SLIDING)
-	if ammo <= 0 and not infinite_slide:
+	if not consume_ammo(1):
 		_start_reload()
 		return
 	shot_cd = float(hero["fire_interval"])
-	if not infinite_slide:
-		ammo -= 1
 	_recoil_pitch = minf(0.10, _recoil_pitch + (0.028 if hero_id == 0 else 0.008))
 	_shake_amt = maxf(_shake_amt, 0.12 if hero_id == 0 else 0.04)
 
@@ -892,46 +1004,124 @@ func _fire_weapon() -> void:
 	var base_dir: Vector3 = (aim_pt - muzzle).normalized()
 
 	var pellets: int = int(hero["pellets"])
-	var half_rad: float = deg_to_rad(float(hero["spread_deg"]) * (0.75 if infinite_slide else 1.0) * 0.5)
+	var half_rad: float = deg_to_rad(float(hero["spread_deg"]) * (0.75 if state == State.SLIDING else 1.0) * 0.5)
 	var hero_col: Color = hero["color"] as Color
+	var dirs: PackedVector3Array = PackedVector3Array()
 	for _i: int in range(pellets):
 		var spread_dir: Vector3 = base_dir.rotated(Vector3.UP, randf_range(-half_rad, half_rad)).rotated(right_flat, randf_range(-half_rad, half_rad)).normalized()
+		dirs.append(spread_dir)
+		var end_pt: Vector3 = muzzle + spread_dir * 45.0
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(muzzle, muzzle + spread_dir * 65.0)
+		q.exclude = [get_rid()]
+		var hit: Dictionary = space.intersect_ray(q)
+		if not hit.is_empty():
+			end_pt = hit["position"] as Vector3
+		VfxManager.spawn_tracer(get_parent(), muzzle, end_pt, hero_col, 0.04, 0.075)
+
+	if multiplayer.has_multiplayer_peer():
+		_server_fire_weapon_rpc.rpc_id(1, muzzle, dirs, hero_id)
+	else:
+		_server_fire_weapon_rpc(muzzle, dirs, hero_id)
+
+	if ammo <= 0 and state != State.SLIDING:
+		_start_reload()
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_fire_weapon_rpc(muzzle: Vector3, dirs: PackedVector3Array, fired_hero_id: int) -> void:
+	if not _is_server_or_solo():
+		return
+	var sender_id: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 1
+	if sender_id == 0:
+		sender_id = get_multiplayer_authority()
+	var fired_hero: Dictionary = HeroRoster.get_hero(fired_hero_id)
+	var dmg: float = float(fired_hero["dmg"])
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var any_hit: bool = false
+	var any_crit: bool = false
+	var end_pts: PackedVector3Array = PackedVector3Array()
+
+	for spread_dir: Vector3 in dirs:
 		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(muzzle, muzzle + spread_dir * 65.0)
 		q.exclude = [get_rid()]
 		var hit: Dictionary = space.intersect_ray(q)
 		var end_pt: Vector3 = (hit["position"] as Vector3) if not hit.is_empty() else (muzzle + spread_dir * 45.0)
-		VfxManager.spawn_tracer(get_parent(), muzzle, end_pt, hero_col, 0.04, 0.075)
+		end_pts.append(end_pt)
 		if not hit.is_empty():
 			var col: Object = hit.get("collider")
 			if col != null and col.has_method("take_damage"):
 				var is_crit: bool = col.has_method("is_point_crit") and bool(col.call("is_point_crit", end_pt))
-				col.call("take_damage", float(hero["dmg"]), spread_dir * (3.5 if hero_id == 0 else 1.0), is_crit, 0.0, end_pt)
-				_hitmarker_timer = 0.14
+				col.call("take_damage", dmg, spread_dir * (3.5 if fired_hero_id == 0 else 1.0), is_crit, 0.0, end_pt, sender_id)
+				any_hit = true
 				if is_crit:
-					_crit_hitmarker_timer = 0.20
-			else:
-				VfxManager.spawn_burst(get_parent(), end_pt, Color(0.8, 0.85, 0.92), 0.10, 0.35, 0.12)
-	if ammo <= 0 and not infinite_slide:
-		_start_reload()
+					any_crit = true
+
+	if any_hit:
+		if multiplayer.has_multiplayer_peer():
+			_client_hit_confirm_rpc.rpc_id(sender_id, any_crit)
+		else:
+			_client_hit_confirm_rpc(any_crit)
+	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
+		_client_remote_tracers_rpc.rpc(muzzle, end_pts, fired_hero["color"] as Color, sender_id)
+
+@rpc("authority", "call_local", "reliable")
+func _client_hit_confirm_rpc(is_crit: bool) -> void:
+	_hitmarker_timer = 0.14
+	if is_crit:
+		_crit_hitmarker_timer = 0.20
+
+@rpc("authority", "call_remote", "unreliable")
+func _client_remote_tracers_rpc(muzzle: Vector3, end_pts: PackedVector3Array, col: Color, shooter_id: int) -> void:
+	if multiplayer.get_unique_id() == shooter_id:
+		return
+	for pt: Vector3 in end_pts:
+		VfxManager.spawn_tracer(get_parent(), muzzle, pt, col, 0.04, 0.075)
+
+@rpc("any_peer", "call_local", "reliable")
+func _server_start_parry_rpc() -> void:
+	if not _is_server_or_solo():
+		return
+	if _server_parry_cd_left <= 0.05 and _server_parry_left <= 0.01:
+		_server_parry_left = parry_window
+
+@rpc("authority", "call_local", "reliable")
+func _client_parry_success_rpc(is_projectile: bool) -> void:
+	parry_window_left = 0.0
+	parry_cd_left = parry_success_cd
+	stamina_bars = minf(max_stamina_bars, stamina_bars + 1.0)
+	melee_cd_left = 0.0
+	_hitstop_left = 0.055
+	_shake_amt = maxf(_shake_amt, 0.36)
+	_fov_pulse = maxf(_fov_pulse, 5.0)
+	_parry_flash_timer = 0.35
+	_trigger_callout("PROJECTILE DEFLECTED! (+1 STAMINA · MELEE RESET)" if is_projectile else "PERFECT PARRY! (+1 STAMINA · MELEE RESET)")
+	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.86, 0.25), 0.35, 2.2, 0.28)
+	VfxManager.spawn_popup(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "PARRY!", Color(1.0, 0.86, 0.25))
+
+@rpc("authority", "call_local", "reliable")
+func _client_callout_rpc(msg: String) -> void:
+	_trigger_callout(msg)
 
 func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector3.ZERO, is_projectile: bool = false) -> String:
-	var def_type: String = str(hero.get("defense", "parry"))
-	if def_type == "parry" and parry_window_left > 0.0:
-		parry_window_left = 0.0
-		parry_cd_left = parry_success_cd
-		stamina_bars = minf(max_stamina_bars, stamina_bars + 1.0)
-		melee_cd_left = 0.0
+	if not _is_server_or_solo():
+		return "ignored"
+
+	var active_hero: Dictionary = HeroRoster.get_hero(hero_id)
+	var def_type: String = str(active_hero.get("defense", "parry"))
+	var owner_peer: int = get_multiplayer_authority()
+
+	# Perfect Parry (DPS & Healer): server checks authoritative _server_parry_left (or local parry_window_left in solo/unit calls)
+	if def_type == "parry" and (_server_parry_left > 0.0 or parry_window_left > 0.0):
+		_server_parry_left = 0.0
+		_server_parry_cd_left = parry_success_cd
 		if not is_projectile and attacker != null and attacker.has_method("take_damage"):
-			attacker.call("take_damage", 0.0, Vector3.ZERO, false, parry_stagger_sec, global_position)
-		_hitstop_left = 0.055
-		_shake_amt = maxf(_shake_amt, 0.36)
-		_fov_pulse = maxf(_fov_pulse, 5.0)
-		_parry_flash_timer = 0.35
-		_trigger_callout("PROJECTILE DEFLECTED! (+1 STAMINA · MELEE RESET)" if is_projectile else "PERFECT PARRY! (+1 STAMINA · MELEE RESET)")
-		VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.86, 0.25), 0.35, 2.2, 0.28)
-		VfxManager.spawn_popup(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "PARRY!", Color(1.0, 0.86, 0.25))
+			attacker.call("take_damage", 0.0, Vector3.ZERO, false, parry_stagger_sec, global_position, owner_peer)
+		if multiplayer.has_multiplayer_peer():
+			_client_parry_success_rpc.rpc_id(owner_peer, is_projectile)
+		else:
+			_client_parry_success_rpc(is_projectile)
 		return "parried"
 
+	# Tank Heavy Block: 120 deg frontal arc absorbs 100%, drains 500 ShieldMeter (4.0s lockout if broken)
 	if def_type == "block" and is_blocking and block_lockout_left <= 0.01 and shield_meter > 0.5:
 		var fwd: Vector3 = -global_transform.basis.z
 		fwd.y = 0.0
@@ -944,21 +1134,34 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 			shield_meter = maxf(0.0, shield_meter - amount)
 			amount = maxf(0.0, amount - absorbed)
 			block_regen_delay_left = shield_regen_delay
+			var blk_msg: String = "BLOCKED! (%d / %d)" % [roundi(shield_meter), roundi(shield_meter_max)]
 			if shield_meter <= 0.01:
 				shield_meter = 0.0
 				is_blocking = false
 				block_lockout_left = shield_break_lockout
-				_trigger_callout("SHIELD BROKEN! LOCKED %.1fs" % shield_break_lockout)
+				blk_msg = "SHIELD BROKEN! LOCKED %.1fs" % shield_break_lockout
+			if multiplayer.has_multiplayer_peer():
+				_client_callout_rpc.rpc_id(owner_peer, blk_msg)
 			else:
-				_trigger_callout("BLOCKED! (%d / %d)" % [roundi(shield_meter), roundi(shield_meter_max)])
+				_client_callout_rpc(blk_msg)
 			VfxManager.spawn_burst(get_parent(), global_position + fwd * 0.8 + Vector3(0.0, 1.05, 0.0), Color(0.45, 0.88, 1.0), 0.25, 1.5, 0.22)
 			if amount <= 0.01:
 				return "blocked"
 
-	hp = maxf(0.0, hp - amount)
-	if hp <= 0.0:
-		hp = max_hp
-		_trigger_callout("GYM AUTO-RESPAWN")
+	# Shared Overshield absorbs incoming damage before base HP
+	if overshield > 0.0 and amount > 0.0:
+		var os_absorbed: float = minf(overshield, amount)
+		overshield = maxf(0.0, overshield - os_absorbed)
+		amount = maxf(0.0, amount - os_absorbed)
+
+	if amount > 0.0:
+		hp = maxf(0.0, hp - amount)
+		if hp <= 0.0:
+			hp = max_hp
+			if multiplayer.has_multiplayer_peer():
+				_client_callout_rpc.rpc_id(owner_peer, "GYM AUTO-RESPAWN")
+			else:
+				_client_callout_rpc("GYM AUTO-RESPAWN")
 	_shake_amt = maxf(_shake_amt, 0.25)
 	return "hit"
 
@@ -1038,6 +1241,15 @@ func _update_hud() -> void:
 	callout_panel.visible = _callout_timer > 0.0 and not _last_callout.is_empty()
 	if callout_panel.visible:
 		callout_label.text = _last_callout
+
+	var has_os: bool = overshield > 0.5
+	overshield_label.visible = has_os
+	overshield_bar.visible = has_os
+	if has_os:
+		overshield_label.text = "OVERSHIELD +%d (%.1fs)" % [int(ceilf(overshield)), overshield_time_left]
+		overshield_label.modulate = Color(1.0, 0.86, 0.28)
+		overshield_bar.max_value = maxf(1.0, overshield_max_display)
+		overshield_bar.value = overshield
 
 	hp_bar.max_value = max_hp
 	hp_bar.value = hp
