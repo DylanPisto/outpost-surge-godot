@@ -75,3 +75,74 @@ durations snap to 1/24 s (design 0.40 s -> 0.417 s, 0.45 s -> 0.458 s).
 ## Existing clips (unchanged)
 `idle-loop` 2.4 s, `walk-loop` ~1.03 s, `run-loop` ~0.63 s on the four bipeds.
 Mixamo-skeleton "right" is the weapon hand on all four bipeds.
+
+# Mountain 2 enemy animation manifest
+
+Authored locally in Blender 4.0.2 (0 Meshy credits) with the same pose-from-rest world-space
+method as Mountain 1 (24 fps, durations snap to the nearest 1/24 s; requested -> actual noted).
+Same naming contract: `telegraph_X` ends held on the peak pose, `attack_X` starts on it.
+`stagger`/`death` start at rest; `death` ends on a held fallen pose (last ~0.25 of the clip), do not loop.
+Existing clips (`idle`, `walk`, `run`, hawk `fly`/`idle`) are unchanged. Clips are in place except the
+vertical/forward hops noted below (visual only). No eye/steam VFX bones exist: trigger those in code.
+
+## Shadow Lynx (`shadow-lynx.glb`)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_pounce` | 0.32 | 0.333 | Low coiled crouch, head down, tail low (eyes-flare VFX on last frames) |
+| `attack_pounce` | 0.60 | 0.583 | Launch ~0.10, apex ~0.28 (+0.85 m up, +0.75 m fwd), land ~0.45, recover |
+| `stagger` | 1.0 | 1.000 | |
+| `death` | 1.2 | 1.208 | Falls on side, hold from ~0.9 |
+
+## Razorback Boar (`razorback-boar.glb`)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_charge` | 0.50 | 0.500 | Head lowered, alternating front-hoof paw/scrape, coiled back (steam VFX) |
+| `attack_charge` | 0.80 | 0.792 | Head-down gallop (alternating legs), ~0.2 m fwd lean, recover |
+| `stagger` | 1.5 | 1.500 | Concussed head wobble/yaw |
+| `death` | 1.2 | 1.208 | |
+
+## Forest Hawk (`forest-hawk.glb`)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_feather` | 0.8 | 0.792 | Chest puffed, wings raised high and quivering |
+| `attack_feather` | 0.5 | 0.500 | Wing fan flick forward at ~0.07 (spawn feathers) |
+| `telegraph_dive` | 0.4 | 0.417 | Wings tuck back, nose down |
+| `attack_dive` | 0.6 | 0.583 | Swoop: impact ~0.37 (+1.45 m fwd, -0.35 m), pull out, returns to rest |
+| `stagger` | 1.0 | 1.000 | |
+| `death` | 1.0 | 1.000 | Tumbles belly-up, wings limp, hold from ~0.75 |
+
+## Great Horned Stag (`great-horned-stag.glb`)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_call` | 0.9 | 0.917 | Rears up, head thrown back; peak held |
+| `attack_call` | 0.5 | 0.500 | Bellow at peak, forelegs slam down ~0.34 (shockwave) |
+| `telegraph_gore` | 1.0 | 1.000 | Head lowered, forehoof scraping |
+| `attack_gore` | 0.7 | 0.708 | Antlers driven down/forward (~0.55 m) hit ~0.2, recover |
+| `stagger` | 1.0 | 1.000 | |
+| `death` | 1.3 | 1.292 | |
+
+## Forest Bear (`forest-bear.glb`)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_claw` | 0.5 | 0.500 | Right paw cocked high/out, lean back |
+| `attack_claw` | 0.45 | 0.458 | Diagonal swipe, hit ~0.08-0.17 |
+| `telegraph_maul` | 0.9 | 0.917 | Rears high, both paws overhead |
+| `attack_maul` | 0.6 | 0.583 | Both paws smash, impact ~0.17 |
+| `telegraph_slam` | 0.8 | 0.792 | Deep crouch coil |
+| `attack_slam` | 0.7 | 0.708 | Leap (apex ~0.22, +1.3 m up), land ~0.42 (impact), ~1.3 m fwd travel |
+| `stagger` | 1.0 | 1.000 | |
+| `death` | 1.3 | 1.292 | |
+
+## Arbor Fabricator (`arbor-fabricator.glb`, legs use 2-bone IK to stay planted)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_print` | 1.0 | 1.000 | Gantry/toolhead lean forward and aim |
+| `attack_print` | 1.0 | 1.000 | Toolhead sweeps left/right "printing" lines |
+| `telegraph_laser` | 1.2 | 1.208 | Crouch, gantry levelled forward |
+| `attack_laser_sweep` | 1.6 | 1.583 | Body yaws +42 -> -42 deg, sweep active ~0.2-1.4 |
+| `telegraph_mortar` | 0.9 | 0.917 | Gantry/toolhead tilt back, pointing up |
+| `attack_mortar` | 0.5 | 0.500 | Recoil kick at ~0.08 (launch) |
+| `telegraph_stomp` | 1.0 | 1.000 | Front legs raised, body rocks back |
+| `attack_stomp` | 0.7 | 0.708 | Slam ~0.10 (shockwave) |
+| `stagger` | 1.2 | 1.208 | |
+| `death` | 2.0 | 2.000 | Legs splay and collapse, hold from ~1.5 |
