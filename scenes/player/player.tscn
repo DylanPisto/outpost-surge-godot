@@ -1,0 +1,111 @@
+[gd_scene load_steps=6 format=3 uid="uid://d3playercoop01"]
+
+[ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_player"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.4
+height = 1.8
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_body"]
+radius = 0.4
+height = 1.8
+
+[sub_resource type="BoxMesh" id="BoxMesh_visor"]
+size = Vector3(0.46, 0.16, 0.18)
+
+[sub_resource type="SceneReplicationConfig" id="SceneReplicationConfig_sync"]
+properties/0/path = NodePath(".:position")
+properties/0/spawn = true
+properties/0/replication_mode = 1
+properties/1/path = NodePath(".:rotation")
+properties/1/spawn = true
+properties/1/replication_mode = 1
+properties/2/path = NodePath("Head:rotation")
+properties/2/spawn = true
+properties/2/replication_mode = 1
+properties/3/path = NodePath(".:state")
+properties/3/spawn = true
+properties/3/replication_mode = 2
+
+[node name="Player" type="CharacterBody3D"]
+floor_max_angle = 0.872665
+floor_snap_length = 0.45
+script = ExtResource("1_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_body")
+
+[node name="BodyMesh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+mesh = SubResource("CapsuleMesh_body")
+
+[node name="Head" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+
+[node name="Camera3D" type="Camera3D" parent="Head"]
+fov = 80.0
+
+[node name="Visor" type="MeshInstance3D" parent="Head"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.36)
+mesh = SubResource("BoxMesh_visor")
+
+[node name="WallRay" type="RayCast3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
+target_position = Vector3(0, 0, -0.95)
+
+[node name="LedgeRay" type="RayCast3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.4, -0.85)
+target_position = Vector3(0, -1.85, 0)
+
+[node name="MultiplayerSynchronizer" type="MultiplayerSynchronizer" parent="."]
+replication_config = SubResource("SceneReplicationConfig_sync")
+
+[node name="PlayerHud" type="CanvasLayer" parent="."]
+
+[node name="Panel" type="PanelContainer" parent="PlayerHud"]
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 560.0
+offset_bottom = 114.0
+
+[node name="VBox" type="VBoxContainer" parent="PlayerHud/Panel"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="StateLabel" type="Label" parent="PlayerHud/Panel/VBox"]
+layout_mode = 2
+text = "STATE: NORMAL"
+
+[node name="SpeedLabel" type="Label" parent="PlayerHud/Panel/VBox"]
+layout_mode = 2
+text = "SPEED: 0.0 m/s"
+
+[node name="StaminaRow" type="HBoxContainer" parent="PlayerHud/Panel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Bar1" type="ProgressBar" parent="PlayerHud/Panel/VBox/StaminaRow"]
+custom_minimum_size = Vector2(96, 14)
+layout_mode = 2
+max_value = 1.0
+value = 1.0
+show_percentage = false
+
+[node name="Bar2" type="ProgressBar" parent="PlayerHud/Panel/VBox/StaminaRow"]
+custom_minimum_size = Vector2(96, 14)
+layout_mode = 2
+max_value = 1.0
+value = 1.0
+show_percentage = false
+
+[node name="Bar3" type="ProgressBar" parent="PlayerHud/Panel/VBox/StaminaRow"]
+custom_minimum_size = Vector2(96, 14)
+layout_mode = 2
+max_value = 1.0
+value = 1.0
+show_percentage = false
+
+[node name="PeerLabel" type="Label" parent="PlayerHud/Panel/VBox"]
+layout_mode = 2
+text = "PEER #1"

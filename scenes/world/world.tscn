@@ -1,0 +1,225 @@
+[gd_scene load_steps=14 format=3 uid="uid://c6worldgreybox01"]
+
+[ext_resource type="Script" path="res://scripts/world/world.gd" id="1_world"]
+[ext_resource type="Script" path="res://scripts/network/network_manager.gd" id="2_netmgr"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_gym"]
+sky_top_color = Color(0.14, 0.2, 0.3, 1)
+sky_horizon_color = Color(0.32, 0.39, 0.48, 1)
+ground_bottom_color = Color(0.08, 0.1, 0.13, 1)
+ground_horizon_color = Color(0.24, 0.28, 0.34, 1)
+
+[sub_resource type="Sky" id="Sky_gym"]
+sky_material = SubResource("ProceduralSkyMaterial_gym")
+
+[sub_resource type="Environment" id="Environment_gym"]
+background_mode = 2
+sky = SubResource("Sky_gym")
+ambient_light_source = 3
+ambient_light_color = Color(0.55, 0.62, 0.72, 1)
+ambient_light_energy = 0.75
+tonemap_mode = 2
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_floor"]
+albedo_color = Color(0.28, 0.31, 0.36, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wall"]
+albedo_color = Color(0.42, 0.46, 0.52, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ledge"]
+albedo_color = Color(0.25, 0.62, 0.52, 1)
+roughness = 0.72
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_corridor"]
+albedo_color = Color(0.76, 0.52, 0.24, 1)
+roughness = 0.75
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ramp"]
+albedo_color = Color(0.22, 0.56, 0.78, 1)
+roughness = 0.7
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_deck"]
+albedo_color = Color(0.36, 0.42, 0.52, 1)
+roughness = 0.78
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_bounds"]
+albedo_color = Color(0.18, 0.2, 0.24, 1)
+roughness = 0.9
+
+[node name="World" type="Node3D"]
+script = ExtResource("1_world")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_gym")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.848048, -0.391006, 0.357814, 0, 0.67559, 0.737277, -0.529919, -0.625247, 0.572933, 0, 18, 0)
+light_energy = 1.25
+shadow_enabled = true
+
+[node name="NetworkManager" type="Node" parent="."]
+script = ExtResource("2_netmgr")
+
+[node name="Players" type="Node3D" parent="."]
+
+[node name="MultiplayerSpawner" type="MultiplayerSpawner" parent="."]
+_spawnable_scenes = PackedStringArray("res://scenes/player/player.tscn")
+spawn_path = NodePath("../Players")
+
+[node name="CSGGym" type="CSGCombiner3D" parent="."]
+use_collision = true
+
+[node name="SprintFloor" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+size = Vector3(84, 1, 84)
+material = SubResource("StandardMaterial3D_floor")
+
+[node name="BoundNorth" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4, -42.5)
+size = Vector3(86, 8, 1)
+material = SubResource("StandardMaterial3D_bounds")
+
+[node name="BoundSouth" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4, 42.5)
+size = Vector3(86, 8, 1)
+material = SubResource("StandardMaterial3D_bounds")
+
+[node name="BoundWest" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -42.5, 4, 0)
+size = Vector3(1, 8, 86)
+material = SubResource("StandardMaterial3D_bounds")
+
+[node name="BoundEast" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 42.5, 4, 0)
+size = Vector3(1, 8, 86)
+material = SubResource("StandardMaterial3D_bounds")
+
+[node name="LedgeWaist" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 0.5, -12)
+size = Vector3(4.5, 1, 4.5)
+material = SubResource("StandardMaterial3D_ledge")
+
+[node name="LedgeChest" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0.75, -12)
+size = Vector3(4.5, 1.5, 4.5)
+material = SubResource("StandardMaterial3D_ledge")
+
+[node name="LedgeJumpHeight" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 1.2, -12)
+size = Vector3(4.5, 2.4, 4.5)
+material = SubResource("StandardMaterial3D_ledge")
+
+[node name="LedgeHigh" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8, 1.6, -12)
+size = Vector3(4.5, 3.2, 4.5)
+material = SubResource("StandardMaterial3D_ledge")
+
+[node name="WallCorridorLeft" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18, 6, 2)
+size = Vector3(22, 12, 1)
+material = SubResource("StandardMaterial3D_corridor")
+
+[node name="WallCorridorRight" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18, 6, 6.6)
+size = Vector3(22, 12, 1)
+material = SubResource("StandardMaterial3D_corridor")
+
+[node name="CorridorGoalDeck" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 31.5, 4.5, 4.3)
+size = Vector3(6, 9, 6.6)
+material = SubResource("StandardMaterial3D_ledge")
+
+[node name="StaggerWall1" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 5, 16)
+size = Vector3(6, 10, 1)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="StaggerWall2" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 5, 21)
+size = Vector3(6, 10, 1)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="StaggerWall3" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 5, 16)
+size = Vector3(6, 10, 1)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="StaggerWall4" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22, 5, 21)
+size = Vector3(6, 10, 1)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="RampStartDeck" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -24, 2, 0)
+size = Vector3(8, 4, 22)
+material = SubResource("StandardMaterial3D_deck")
+
+[node name="DeckStep1" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -26, 0.5, -13)
+size = Vector3(3.5, 1, 4)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="DeckStep2" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 1, -13)
+size = Vector3(3.5, 2, 4)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="DeckStep3" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -18, 1.5, -13)
+size = Vector3(3.5, 3, 4)
+material = SubResource("StandardMaterial3D_wall")
+
+[node name="SlideRamp15" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(0.965926, 0.258819, 0, -0.258819, 0.965926, 0, 0, 0, 1, -12.614, 1.71, -6)
+size = Vector3(16.2, 0.6, 5)
+material = SubResource("StandardMaterial3D_ramp")
+
+[node name="SlideRamp22" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(0.927184, 0.374607, 0, -0.374607, 0.927184, 0, 0, 0, 1, -15.162, 1.722, 0)
+size = Vector3(11.4, 0.6, 5)
+material = SubResource("StandardMaterial3D_ramp")
+
+[node name="SlideRamp30" type="CSGBox3D" parent="CSGGym"]
+transform = Transform3D(0.866025, 0.5, 0, -0.5, 0.866025, 0, 0, 0, 1, -16.686, 1.74, 6)
+size = Vector3(8.8, 0.6, 5)
+material = SubResource("StandardMaterial3D_ramp")
+
+[node name="Labels" type="Node3D" parent="."]
+
+[node name="LabelSpawn" type="Label3D" parent="Labels"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.5, 2)
+billboard = 1
+text = "CO-OP MOVEMENT GREYBOX
+--host / --join (127.0.0.1:7777)"
+font_size = 44
+
+[node name="LabelLedges" type="Label3D" parent="Labels"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 4.2, -12)
+billboard = 1
+modulate = Color(0.42, 0.96, 0.72, 1)
+text = "MANTLE LEDGES (1.0m / 1.5m / 2.4m / 3.2m)
+HOLD JUMP IN AIR AT WALL"
+font_size = 42
+
+[node name="LabelCorridor" type="Label3D" parent="Labels"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 18, 6.5, 4.3)
+billboard = 1
+modulate = Color(1, 0.76, 0.34, 1)
+text = "WALL-JUMP CORRIDOR (3.6m GAP)"
+font_size = 42
+
+[node name="LabelStagger" type="Label3D" parent="Labels"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 6.5, 18.5)
+billboard = 1
+modulate = Color(0.85, 0.9, 1, 1)
+text = "STAGGERED WALL-BOUNCE WALLS"
+font_size = 40
+
+[node name="LabelRamps" type="Label3D" parent="Labels"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -20, 5.2, 0)
+billboard = 1
+modulate = Color(0.36, 0.88, 1, 1)
+text = "SLIDE RAMPS (15° / 22° / 30°)"
+font_size = 42
