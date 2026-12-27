@@ -146,3 +146,76 @@ vertical/forward hops noted below (visual only). No eye/steam VFX bones exist: t
 | `attack_stomp` | 0.7 | 0.708 | Slam ~0.10 (shockwave) |
 | `stagger` | 1.2 | 1.208 | |
 | `death` | 2.0 | 2.000 | Legs splay and collapse, hold from ~1.5 |
+
+# Mountain 3 "The Shattered Belfry" enemy animation manifest
+
+Authored locally in Blender 4.0.2 (0 Meshy credits) with the same pose-from-rest world-space
+method as Mountain 1 & 2 (24 fps, durations snap to the nearest 1/24 s; requested -> actual noted).
+Same naming contract: `telegraph_X` ends held on the peak pose, `attack_X` starts on it.
+`stagger`/`death` start at rest; `death` ends on a held fallen pose (last ~0.3-0.5 s), do not loop.
+Existing clips (`idle`, `walk`, and `run` on the four Mixamo rigs) are preserved as loops.
+All poses are floor-grounded at `y = 0` (no sinking below the floor).
+Skin fixes: `gargoyle-mystic` lantern + staff re-skinned 100% to `mixamorig:RightHand` and wings
+to `mixamorig:LeftShoulder`/`RightShoulder`; `stone-archdemon` wings re-skinned to
+`mixamorig:LeftShoulder`/`RightShoulder` and curled tail to `mixamorig:Hips`.
+
+## Gargoyle Sentry (`gargoyle-sentry.glb`, 7-bone piston turret rig)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_hop` | 0.35 | 0.333 | Spring piston crouch coil, wings tucked low, peak held ~0.25-0.333 |
+| `attack_hop` | 0.65 | 0.667 | Vertical spring leap (apex ~0.26 s, +0.92 m up, wings flared), land ~0.50, recover |
+| `telegraph_rail` | 1.25 | 1.250 | Low braced sniper stance, wings folded back, narrowing aim held ~0.95-1.25 |
+| `attack_rail` | 0.50 | 0.500 | Sharp railgun recoil kick at ~0.06 s (spawn beam), settle, recover |
+| `telegraph_burst` | 1.10 | 1.083 | Torso/crossbow coiled wide (+38 deg left), held ~0.80-1.083 |
+| `attack_burst` | 0.55 | 0.542 | Rapid sweeping volley across front arc (+38 -> -40 deg), recover |
+| `stagger` | 1.00 | 1.000 | Recoil jolt back, wobble dazed, recover |
+| `death` | 1.30 | 1.292 | Topples onto side/back grounded at y=0, held fallen pose from ~0.96 s |
+
+## Gargoyle Mystic (`gargoyle-mystic.glb`, hovering Mixamo biped; RightHand = lantern)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_dome` | 1.10 | 1.083 | Rises slightly, swings glowing lantern + staff high overhead; held ~0.78-1.083 |
+| `attack_dome` | 0.75 | 0.750 | Censer/lantern thrust decisively outward at ~0.12 s (spawn dome), hold to ~0.38, recover |
+| `telegraph_ward` | 0.90 | 0.917 | Raises lantern (right) and ward hand (left) forward-high; held ~0.65-0.917 |
+| `attack_ward` | 0.60 | 0.583 | Both hands snap outward in channel burst at ~0.10 s, hold ~0.28, recover |
+| `stagger` | 1.20 | 1.208 | Reels back then drops low in hover (-0.28 m, legs tucked above floor), recovers |
+| `death` | 1.40 | 1.417 | Collapses out of levitation onto floor (y=0), held fallen pose from ~1.04 s |
+
+## Gargoyle Slayer (`gargoyle-slayer.glb`, winged Mixamo biped)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_dive` | 0.55 | 0.542 | Deep predatory crouch, wings spread wide; held ~0.38-0.542 |
+| `attack_dive` | 0.65 | 0.667 | Forward ambush lunge (apex ~0.26 s, +0.58 m up, +0.82 m fwd visual), land ~0.48, recover |
+| `telegraph_claw1` | 0.45 | 0.458 | Torso coiled left, left claw cocked high; held ~0.33-0.458 |
+| `attack_claw1` | 0.40 | 0.417 | Fast diagonal left slash (~0.08-0.16 s hit window), recover |
+| `telegraph_claw2` | 0.40 | 0.417 | Torso coiled right, right claw cocked high; held ~0.29-0.417 |
+| `attack_claw2` | 0.40 | 0.417 | Fast diagonal right slash (~0.08-0.16 s hit window), recover |
+| `telegraph_tail` | 0.55 | 0.542 | Deep low coiled twist (-55 deg yaw), delayed hold ~0.34-0.542 |
+| `attack_tail` | 0.55 | 0.542 | Full 360-deg low tail/spin whip (~0.08-0.42 s active spin), recover |
+| `stagger` | 1.20 | 1.208 | Reels back with wings splayed, hunched dazed, recover |
+| `death` | 1.30 | 1.292 | Drops to knees and collapses onto back grounded at y=0; held from ~0.96 s |
+
+## Gargoyle Goliath (`gargoyle-goliath.glb`, massive Mixamo biped)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_fault` | 1.15 | 1.167 | Heavy dip then twin stone fists raised high overhead; held ~0.85-1.167 |
+| `attack_fault` | 0.70 | 0.708 | Twin fist ground slam at ~0.12 s (spawn fault shockwave), heavy hold to ~0.38, recover |
+| `telegraph_grab` | 0.85 | 0.833 | Deep forward hunch, both giant arms spread wide; held ~0.60-0.833 |
+| `attack_grab` | 0.80 | 0.792 | Forward lunge + clap grab (~0.14 s, +0.42 m fwd visual), hoist (~0.30), ground slam (~0.46), recover |
+| `stagger` | 1.20 | 1.208 | Heavy recoil then slumped forward hunch (back vents exposed), recover |
+| `death` | 1.60 | 1.583 | Crashes onto knees (~0.55 s) then topples onto back (y=0); held from ~1.25 s |
+
+## Stone Archdemon (`stone-archdemon.glb`, 4.1 m boss; RightHand = rotary cannon, LeftHand = blade)
+| Clip | Req | Actual | Notes |
+|---|---|---|---|
+| `telegraph_curtain` | 1.25 | 1.250 | Wide braced stance, rotary cannon arm raised & aimed +30 deg left; held ~0.92-1.25 |
+| `attack_curtain` | 1.60 | 1.583 | Slow sweeping rotary barrage across front arc (+28 -> -36 deg, ~0.16-1.30 s active), recover |
+| `telegraph_cleave` | 0.75 | 0.750 | Left blade drawn high behind shoulder, torso coiled +34 deg; held ~0.55-0.75 |
+| `attack_cleave` | 0.65 | 0.667 | Lunging heavy diagonal blade cleave (~0.10-0.20 s hit window, +0.45 m fwd visual), recover |
+| `telegraph_discharge` | 1.50 | 1.500 | Huge wings spread wide & high, chest core thrust forward charging; held ~1.20-1.50 |
+| `attack_discharge` | 1.00 | 1.000 | Massive discharge shockwave roar (~0.14-0.52 s release), recover |
+| `telegraph_cataclysm` | 1.10 | 1.083 | Deep crouch (~0.42 s) then explosive high wing flare (~0.82-1.083 held) |
+| `attack_cataclysm` | 1.10 | 1.083 | High leap (apex ~0.18 s, +1.10 m up), diving slam impact (~0.38 s), exposed kneel (~0.58-0.86 s), recover |
+| `stagger` | 1.50 | 1.500 | Recoil then deep exposed kneel with glowing chest core open (~0.42-1.12 s), recover |
+| `death` | 2.40 | 2.417 | Dramatic collapse onto knees (~0.78-1.15 s) then flat onto floor (y=0); held from ~1.92 s |
+
