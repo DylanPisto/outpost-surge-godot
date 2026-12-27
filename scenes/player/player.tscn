@@ -50,62 +50,106 @@ fov = 80.0
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.36)
 mesh = SubResource("BoxMesh_visor")
 
+[node name="WaistRay" type="RayCast3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
+target_position = Vector3(0, 0, -0.95)
+
 [node name="WallRay" type="RayCast3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
 target_position = Vector3(0, 0, -0.95)
 
 [node name="LedgeRay" type="RayCast3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.4, -0.85)
-target_position = Vector3(0, -1.85, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.45, -0.68)
+target_position = Vector3(0, -1.95, 0)
 
 [node name="MultiplayerSynchronizer" type="MultiplayerSynchronizer" parent="."]
 replication_config = SubResource("SceneReplicationConfig_sync")
 
 [node name="PlayerHud" type="CanvasLayer" parent="."]
 
-[node name="Panel" type="PanelContainer" parent="PlayerHud"]
+[node name="TopLeftPanel" type="PanelContainer" parent="PlayerHud"]
 offset_left = 16.0
 offset_top = 16.0
 offset_right = 560.0
-offset_bottom = 114.0
+offset_bottom = 96.0
 
-[node name="VBox" type="VBoxContainer" parent="PlayerHud/Panel"]
+[node name="VBox" type="VBoxContainer" parent="PlayerHud/TopLeftPanel"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 4
 
-[node name="StateLabel" type="Label" parent="PlayerHud/Panel/VBox"]
+[node name="StateLabel" type="Label" parent="PlayerHud/TopLeftPanel/VBox"]
 layout_mode = 2
 text = "STATE: NORMAL"
 
-[node name="SpeedLabel" type="Label" parent="PlayerHud/Panel/VBox"]
+[node name="SpeedLabel" type="Label" parent="PlayerHud/TopLeftPanel/VBox"]
 layout_mode = 2
 text = "SPEED: 0.0 m/s"
 
-[node name="StaminaRow" type="HBoxContainer" parent="PlayerHud/Panel/VBox"]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="Bar1" type="ProgressBar" parent="PlayerHud/Panel/VBox/StaminaRow"]
-custom_minimum_size = Vector2(96, 14)
-layout_mode = 2
-max_value = 1.0
-value = 1.0
-show_percentage = false
-
-[node name="Bar2" type="ProgressBar" parent="PlayerHud/Panel/VBox/StaminaRow"]
-custom_minimum_size = Vector2(96, 14)
-layout_mode = 2
-max_value = 1.0
-value = 1.0
-show_percentage = false
-
-[node name="Bar3" type="ProgressBar" parent="PlayerHud/Panel/VBox/StaminaRow"]
-custom_minimum_size = Vector2(96, 14)
-layout_mode = 2
-max_value = 1.0
-value = 1.0
-show_percentage = false
-
-[node name="PeerLabel" type="Label" parent="PlayerHud/Panel/VBox"]
+[node name="PeerLabel" type="Label" parent="PlayerHud/TopLeftPanel/VBox"]
 layout_mode = 2
 text = "PEER #1"
+
+[node name="ReticleAnchor" type="Control" parent="PlayerHud"]
+layout_mode = 3
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -2.0
+offset_top = -2.0
+offset_right = 2.0
+offset_bottom = 2.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="CrosshairDot" type="ColorRect" parent="PlayerHud/ReticleAnchor"]
+layout_mode = 0
+offset_left = 0.0
+offset_top = 0.0
+offset_right = 4.0
+offset_bottom = 4.0
+mouse_filter = 2
+color = Color(0.95, 0.98, 1, 0.9)
+
+[node name="DeadlockStamina" type="VBoxContainer" parent="PlayerHud/ReticleAnchor"]
+layout_mode = 0
+offset_left = -108.0
+offset_top = 42.0
+offset_right = 112.0
+offset_bottom = 86.0
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="StaminaRow" type="HBoxContainer" parent="PlayerHud/ReticleAnchor/DeadlockStamina"]
+layout_mode = 2
+alignment = 1
+theme_override_constants/separation = 6
+
+[node name="Bar1" type="ProgressBar" parent="PlayerHud/ReticleAnchor/DeadlockStamina/StaminaRow"]
+custom_minimum_size = Vector2(68, 10)
+layout_mode = 2
+max_value = 1.0
+value = 1.0
+show_percentage = false
+
+[node name="Bar2" type="ProgressBar" parent="PlayerHud/ReticleAnchor/DeadlockStamina/StaminaRow"]
+custom_minimum_size = Vector2(68, 10)
+layout_mode = 2
+max_value = 1.0
+value = 1.0
+show_percentage = false
+
+[node name="Bar3" type="ProgressBar" parent="PlayerHud/ReticleAnchor/DeadlockStamina/StaminaRow"]
+custom_minimum_size = Vector2(68, 10)
+layout_mode = 2
+max_value = 1.0
+value = 1.0
+show_percentage = false
+
+[node name="StaminaHint" type="Label" parent="PlayerHud/ReticleAnchor/DeadlockStamina"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 11
+text = "STAMINA  3 / 3"
+horizontal_alignment = 1
