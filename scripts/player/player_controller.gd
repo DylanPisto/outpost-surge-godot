@@ -7,6 +7,7 @@ const ANIM_GROUNDED: int = 1
 const ANIM_CROUCH_HELD: int = 2
 const ANIM_DASHING: int = 4
 const ANIM_DASH_PHASE: int = 8
+const ANIM_FLOATING: int = 16
 const MELEE_SPEED_REFERENCE: float = 9.6
 const BASE_RUN_CYCLE_RATE: float = 0.75
 # Key times within each existing jump clip, in hero roster order.
@@ -51,7 +52,7 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var allow_wall_mantle: bool = false
 
 @export_group("Slide & Slide-Jump")
-@export var slide_min_speed: float = 4.6
+@export var slide_min_speed: float = 3.8
 @export var slide_exit_speed: float = 3.0
 @export var slide_burst_speed: float = 12.2
 @export var slide_cooldown: float = 0.55
@@ -60,6 +61,8 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var slide_steer_accel: float = 10.0
 @export var slide_max_speed: float = 18.0
 @export var slide_jump_boost: float = 1.15
+@export var slide_entry_blend_time: float = 0.11
+@export var air_slide_landing_bonus: float = 0.18
 
 @export_group("Controlled Wall-Jump")
 @export var wall_jump_up_velocity: float = 8.6
@@ -276,13 +279,19 @@ var _dash_pose_active: bool = false
 var _dash_pose_phase: int = 0
 var _shown_dash_phase: int = 0
 var _slide_cd_timer: float = 0.0
+var _slide_entry_left: float = 0.0
+var _slide_burst_goal: float = 0.0
+var _slide_dir: Vector3 = Vector3.FORWARD
 var _coyote_timer: float = 0.0
 var _jump_buffer_timer: float = 0.0
 var _wall_coyote_timer: float = 0.0
 var _last_wall_normal: Vector3 = Vector3.ZERO
 var _double_jump_used: bool = false
 var _was_on_floor: bool = false
+var _was_on_floor_prev: bool = false
+var _prev_air_vy: float = 0.0
 var _land_dip: float = 0.0
+var _visual_land_offset: float = 0.0
 var _step_visual_offset: float = 0.0
 
 var melee_cd_left: float = 0.0
@@ -311,6 +320,11 @@ var _active_anim: String = ""
 var _anim_ground_speed: float = 0.0
 var _anim_launch_speed: float = 8.8
 var _anim_prev_vy: float = 0.0
+var _anim_air_frac: float = 0.25
+var _anim_backpedaling: bool = false
+var _float_phase: float = 0.0
+var _prev_visual_pos: Vector3 = Vector3.ZERO
+var _has_prev_visual_pos: bool = false
 var _spawn_pos: Vector3 = Vector3(0.0, 0.2, 6.0)
 var _bar_styles_full: Array[StyleBoxFlat] = []
 var _bar_styles_bg: Array[StyleBoxFlat] = []
@@ -482,7 +496,8 @@ func _rebuild_hero_model() -> void:
 				visual_root.add_child(inst)
 				_anim_player = _find_animation_player(inst)
 				if _anim_player != null:
-					for loop_clip: String in ["walk", "run", "slide", "crouch", "crouch_walk", "heavy_block"]:
+					_sanitize_hero_animations(_anim_player)
+					for loop_clip: String in ["idle", "walk", "run", "slide", "crouch", "crouch_walk", "fly", "heavy_block"]:
 						if _anim_player.has_animation(loop_clip):
 							var anim_res: Animation = _anim_player.get_animation(loop_clip)
 							if anim_res != null:
@@ -500,6 +515,44 @@ func _rebuild_hero_model() -> void:
 	mi.material_override = mat
 	visual_root.add_child(mi)
 
+func _sanitize_hero_animations(ap: AnimationPlayer) -> void:
+	for anim_name: String in ap.get_animation_list():
+		var anim: Animation = ap.get_animation(anim_name)
+		if anim == null:
+			continue
+		for t_idx: int in range(anim.get_track_count()):
+			if anim.track_get_type(t_idx) != Animation.TYPE_ROTATION_3D:
+				continue
+			var k_count: int = anim.track_get_key_count(t_idx)
+			if k_count < 2:
+				continue
+			var prev_q: Quaternion = (anim.track_get_key_value(t_idx, 0) as Quaternion).normalized()
+			anim.track_set_key_value(t_idx, 0, prev_q)
+			for k: int in range(1, k_count):
+				var cur_q: Quaternion = (anim.track_get_key_value(t_idx, k) as Quaternion).normalized()
+				if prev_q.dot(cur_q) < 0.0:
+					cur_q = -cur_q
+				anim.track_set_key_value(t_idx, k, cur_q)
+				prev_q = cur_q
+	# Fallback: synthesize a breathing idle clip if a future raw Meshy GLB lacks "idle"
+	if not ap.has_animation("idle") and ap.has_animation("walk"):
+		var walk_anim: Animation = ap.get_animation("walk")
+		var lib: AnimationLibrary = ap.get_animation_library("")
+		if walk_anim != null and lib != null:
+			var synth: Animation = Animation.new()
+			synth.length = 2.2
+			synth.loop_mode = Animation.LOOP_LINEAR
+			for t_idx: int in range(walk_anim.get_track_count()):
+				var t_type: Animation.TrackType = walk_anim.track_get_type(t_idx)
+				if t_type != Animation.TYPE_POSITION_3D and t_type != Animation.TYPE_ROTATION_3D:
+					continue
+				var nt: int = synth.add_track(t_type)
+				synth.track_set_path(nt, walk_anim.track_get_path(t_idx))
+				var val: Variant = walk_anim.track_get_key_value(t_idx, 0)
+				synth.track_insert_key(nt, 0.0, val)
+				synth.track_insert_key(nt, synth.length, val)
+			lib.add_animation("idle", synth)
+
 func _find_animation_player(node: Node) -> AnimationPlayer:
 	if node is AnimationPlayer:
 		return node as AnimationPlayer
@@ -515,6 +568,11 @@ func _reset_gym_state() -> void:
 	state = State.NORMAL
 	_dash_timer = 0.0
 	_dash_pose_active = false
+	_slide_entry_left = 0.0
+	_visual_land_offset = 0.0
+	_has_prev_visual_pos = false
+	_anim_air_frac = 0.25
+	_anim_backpedaling = false
 	hp = max_hp
 	overshield = 0.0
 	overshield_time_left = 0.0
@@ -580,16 +638,18 @@ func notify_damage_dealt() -> void:
 func _client_notify_damage_dealt_rpc() -> void:
 	time_since_last_damage_dealt = 0.0
 
+func _get_hero_gravity() -> float:
+	return gravity * float(hero.get("gravity_mult", 1.0))
+
+func _get_hero_jump_velocity() -> float:
+	return jump_velocity * float(hero.get("jump_mult", 1.0))
+
 func _process(delta: float) -> void:
 	if _loaded_hero_id != hero_id:
 		_rebuild_hero_model()
 
-	# Mesh squashing is a fallback for older models only; animated heroes are skinned in place.
-	var fallback_slide: bool = state == State.SLIDING and (_anim_player == null or not _anim_player.has_animation("slide"))
-	var target_scale_y: float = 0.65 if fallback_slide else 1.0
-	var target_tilt_x: float = 0.45 if fallback_slide else (-0.22 if state == State.MANTLING else (0.18 if (is_bulldozer_charging or is_phantom_slicing) else (0.10 if (hero_id == 2 and is_smoke_mode) else 0.0)))
-	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, minf(1.0, delta * 14.0))
-	visual_root.rotation.x = lerpf(visual_root.rotation.x, target_tilt_x, minf(1.0, delta * 14.0))
+	_update_visual_rig(delta)
+
 	block_barrier.visible = is_blocking or is_bulldozer_charging
 	parry_aura.visible = parry_window_left > 0.0
 	if parry_aura.visible:
@@ -613,92 +673,199 @@ func _process(delta: float) -> void:
 
 	_update_hero_animation(delta)
 
+func _update_visual_rig(delta: float) -> void:
+	var horiz_world_vel: Vector3 = Vector3.ZERO
+	if is_multiplayer_authority():
+		horiz_world_vel = Vector3(velocity.x, 0.0, velocity.z)
+	else:
+		if _has_prev_visual_pos and delta > 0.0001:
+			var diff: Vector3 = global_position - _prev_visual_pos
+			horiz_world_vel = Vector3(diff.x / delta, 0.0, diff.z / delta)
+		_prev_visual_pos = global_position
+		_has_prev_visual_pos = true
+
+	var local_v: Vector3 = global_transform.basis.inverse() * horiz_world_vel
+	var fwd_spd: float = -local_v.z
+	var right_spd: float = local_v.x
+	var horiz_spd: float = horiz_world_vel.length()
+
+	var turn_rate: float = float(hero.get("turn_yaw_speed", 12.0))
+	var lean_max: float = float(hero.get("lean_pitch_max", 0.10))
+	var bank_max: float = float(hero.get("bank_roll_max", 0.08))
+	var bob_amp: float = float(hero.get("float_bob_amp", 0.0))
+	var bob_freq: float = float(hero.get("float_bob_freq", 0.0))
+
+	_anim_backpedaling = false
+	var target_yaw: float = 0.0
+	if state == State.SLIDING and horiz_spd > 0.5:
+		target_yaw = atan2(-right_spd, fwd_spd)
+	elif horiz_spd > 0.35 and not is_blocking:
+		if fwd_spd >= -0.22 * horiz_spd:
+			target_yaw = clampf(atan2(-right_spd, maxf(0.15, fwd_spd)), deg_to_rad(-68.0), deg_to_rad(68.0))
+		else:
+			target_yaw = clampf(atan2(right_spd, -fwd_spd) * 0.55, deg_to_rad(-38.0), deg_to_rad(38.0))
+			_anim_backpedaling = true
+
+	var yaw_alpha: float = 1.0 - exp(-turn_rate * delta)
+	visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, yaw_alpha)
+
+	var fallback_slide: bool = state == State.SLIDING and (_anim_player == null or not _anim_player.has_animation("slide"))
+	var target_scale_y: float = 0.65 if fallback_slide else 1.0
+	var ref_run: float = maxf(run_speed, 1.0)
+	var target_pitch: float = clampf(fwd_spd / ref_run, -0.6, 1.35) * lean_max
+	if fallback_slide:
+		target_pitch = 0.45
+	elif state == State.MANTLING:
+		target_pitch = -0.22
+	elif is_bulldozer_charging or is_phantom_slicing:
+		target_pitch = 0.20
+	elif state == State.SLIDING:
+		target_pitch = 0.08
+	elif hero_id == 2 and is_smoke_mode:
+		target_pitch = maxf(target_pitch, 0.10)
+
+	var target_roll: float = clampf(-right_spd / ref_run, -1.2, 1.2) * bank_max
+	if state == State.SLIDING:
+		target_roll *= 1.25
+
+	var tilt_alpha: float = 1.0 - exp(-12.0 * delta)
+	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, tilt_alpha)
+	visual_root.rotation.x = lerpf(visual_root.rotation.x, target_pitch, tilt_alpha)
+	visual_root.rotation.z = lerpf(visual_root.rotation.z, target_roll, tilt_alpha)
+
+	_visual_land_offset = lerpf(_visual_land_offset, 0.0, 1.0 - exp(-12.0 * delta))
+	var float_y: float = 0.0
+	if bob_amp > 0.0 and state != State.SLIDING:
+		_float_phase += delta * bob_freq * TAU
+		var flags: int = roundi(hero_motion_sample.z)
+		var hovering: bool = (flags & ANIM_FLOATING) != 0
+		var move_lift: float = 0.03 if (horiz_spd > 0.4 or hovering) else 0.0
+		float_y = bob_amp * sin(_float_phase) + move_lift
+	visual_root.position.y = lerpf(visual_root.position.y, float_y - _visual_land_offset, 1.0 - exp(-14.0 * delta))
+
 func _update_hero_animation(delta: float) -> void:
 	if _anim_player == null or not is_instance_valid(_anim_player):
 		return
 	var flags: int = roundi(hero_motion_sample.z)
 	var grounded: bool = (flags & ANIM_GROUNDED) != 0 and state != State.MANTLING and not (hero_id == 2 and is_smoke_mode)
 	var crouch_held: bool = (flags & ANIM_CROUCH_HELD) != 0
+	var floating: bool = (flags & ANIM_FLOATING) != 0
 	var vertical_speed: float = hero_motion_sample.y
 	_anim_ground_speed = lerpf(_anim_ground_speed, hero_motion_sample.x, 1.0 - exp(-16.0 * delta))
+
 	if (flags & ANIM_DASHING) != 0 and state == State.NORMAL and _anim_player.has_animation("dash"):
 		var phase: int = flags & ANIM_DASH_PHASE
 		if _active_anim != "dash":
-			# A one-shot is paced by the dash duration; do not replay it while the flag is held.
 			_anim_player.speed_scale = 1.0
-			var dash_rate: float = (_anim_player.get_animation("dash").length - 0.025) / maxf(dash_duration, 0.01)
-			_anim_player.play("dash", 0.025, dash_rate)
+			var dash_rate: float = (_anim_player.get_animation("dash").length - 0.03) / maxf(dash_duration, 0.01)
+			_anim_player.play("dash", 0.035, dash_rate)
 		elif phase != _shown_dash_phase:
 			_anim_player.seek(0.0, true)
 		_shown_dash_phase = phase
 		_active_anim = "dash"
 		_anim_prev_vy = vertical_speed
 		return
-	if not grounded and _anim_player.has_animation("jump"):
+
+	# Aegis weightless flying / hovering / SmokeForm glide
+	if hero_id == 2 and (floating or (not grounded and state != State.SLIDING and vertical_speed <= 2.5)) and _anim_player.has_animation("fly"):
+		var fly_rate: float = lerpf(0.92, 1.25, clampf(_anim_ground_speed / 10.0, 0.0, 1.0))
+		if _active_anim != "fly" or not _anim_player.is_playing():
+			_active_anim = "fly"
+			_anim_player.speed_scale = fly_rate
+			_anim_player.play("fly", 0.18)
+		else:
+			_anim_player.speed_scale = lerpf(_anim_player.speed_scale, fly_rate, 1.0 - exp(-10.0 * delta))
+		_anim_prev_vy = vertical_speed
+		return
+
+	if not grounded and state != State.SLIDING and _anim_player.has_animation("jump"):
+		var eff_jump: float = _get_hero_jump_velocity()
 		if _active_anim != "jump_air" or vertical_speed > _anim_prev_vy + 1.5:
-			_anim_launch_speed = maxf(jump_velocity, vertical_speed)
-		if _active_anim != "jump_air":
-			_anim_player.speed_scale = 1.0
-			_anim_player.play("jump", 0.0, 0.0)
-			_active_anim = "jump_air"
+			_anim_launch_speed = maxf(eff_jump, vertical_speed)
 		var marks: Vector3 = JUMP_MARKS[clampi(hero_id, 0, JUMP_MARKS.size() - 1)]
-		var fraction: float = lerpf(marks.y, marks.x, clampf(vertical_speed / _anim_launch_speed, 0.0, 1.0))
+		var target_frac: float = lerpf(marks.y, marks.x, clampf(vertical_speed / maxf(0.1, _anim_launch_speed), 0.0, 1.0))
 		if vertical_speed < 0.0:
-			fraction = lerpf(marks.y, marks.z - 0.012, clampf(-vertical_speed / _anim_launch_speed, 0.0, 1.0))
-		_anim_player.seek(fraction * _anim_player.get_animation("jump").length, true)
+			target_frac = lerpf(marks.y, marks.z - 0.012, clampf(-vertical_speed / maxf(0.1, _anim_launch_speed), 0.0, 1.0))
+		if _active_anim != "jump_air":
+			_anim_air_frac = target_frac
+			_anim_player.speed_scale = 1.0
+			_anim_player.play("jump", 0.09, 0.0)
+			_active_anim = "jump_air"
+		else:
+			_anim_air_frac = lerpf(_anim_air_frac, target_frac, 1.0 - exp(-14.0 * delta))
+		_anim_player.seek(_anim_air_frac * _anim_player.get_animation("jump").length, true)
 		_anim_prev_vy = vertical_speed
 		return
 	_anim_prev_vy = vertical_speed
-	if grounded and _active_anim == "jump_air" and state == State.NORMAL and not crouch_held and not is_blocking:
+
+	# Skip jump_land skating completely when moving, sliding, blocking, or for weightless Aegis
+	var allow_land_clip: bool = hero_id != 2 and _anim_ground_speed <= 0.55 and state == State.NORMAL and not crouch_held and not is_blocking
+	if grounded and _active_anim == "jump_air" and allow_land_clip and _anim_player.has_animation("jump"):
 		_anim_player.speed_scale = 1.0
-		_anim_player.play("jump", 0.0, 1.0)
+		_anim_player.play("jump", 0.06, 1.0)
 		var contact: float = JUMP_MARKS[clampi(hero_id, 0, JUMP_MARKS.size() - 1)].z
 		_anim_player.seek(contact * _anim_player.get_animation("jump").length, true)
 		_active_anim = "jump_land"
 		return
-	if _active_anim == "jump_land" and _anim_player.is_playing() and state == State.NORMAL and not crouch_held and not is_blocking:
+	if _active_anim == "jump_land" and _anim_player.is_playing() and allow_land_clip:
 		return
 
 	var desired: String = ""
 	var pace: float = 1.0
 	var hero_speed: float = float(hero.get("speed_mult", 1.0))
 	var run_ref: float = maxf(run_speed * hero_speed, 0.01)
-	# Actual ground speed drives cadence, including during the short dash burst.
-	var moving: bool = _anim_ground_speed > (0.30 if _active_anim in ["run", "walk"] else 0.45)
+	var hero_run_rate: float = float(hero.get("run_cycle_rate", BASE_RUN_CYCLE_RATE))
+	var moving: bool = _anim_ground_speed > (0.24 if _active_anim == "run" else 0.36)
+
 	if state == State.SLIDING and _anim_player.has_animation("slide"):
 		desired = "slide"
+		pace = clampf(_anim_ground_speed / 11.0, 0.75, 1.35)
 	elif is_blocking and _anim_player.has_animation("heavy_block"):
 		desired = "heavy_block"
 	elif grounded and crouch_held and _anim_player.has_animation("crouch"):
-		var moving_low: bool = _anim_ground_speed > (0.30 if _active_anim == "crouch_walk" else 0.52)
+		var moving_low: bool = _anim_ground_speed > (0.28 if _active_anim == "crouch_walk" else 0.44)
 		desired = "crouch_walk" if moving_low and _anim_player.has_animation("crouch_walk") else "crouch"
 		if desired == "crouch_walk":
-			pace = clampf(_anim_ground_speed / 1.9, 0.60, 1.50)
+			pace = clampf(_anim_ground_speed / 2.2, 0.65, 1.45)
 	elif moving:
 		if _anim_player.has_animation("run"):
 			desired = "run"
-			pace = clampf(BASE_RUN_CYCLE_RATE * _anim_ground_speed / run_ref, 0.55, 1.42)
+			var raw_pace: float = clampf(hero_run_rate * _anim_ground_speed / run_ref, 0.62, 1.48)
+			pace = -raw_pace if _anim_backpedaling else raw_pace
 		elif _anim_player.has_animation("walk"):
 			desired = "walk"
-			pace = clampf(_anim_ground_speed / run_ref, 0.52, 1.25)
+			pace = clampf(_anim_ground_speed / run_ref, 0.60, 1.30)
 
 	if desired.is_empty():
-		if _active_anim != "idle":
-			_active_anim = "idle"
-			_anim_player.speed_scale = 1.0
-			if _anim_player.has_animation("walk"):
-				_anim_player.play("walk", 0.0)
-				_anim_player.seek(0.0, true)
-				_anim_player.pause()
-		return
+		if _anim_player.has_animation("idle"):
+			desired = "idle"
+			pace = 1.0
+		else:
+			if _active_anim != "idle":
+				_active_anim = "idle"
+				_anim_player.speed_scale = 1.0
+				if _anim_player.has_animation("walk"):
+					_anim_player.play("walk", 0.14)
+					_anim_player.seek(0.0, true)
+					_anim_player.pause()
+			return
+
 	if _active_anim != desired or not _anim_player.is_playing():
 		var leaving_dash: bool = _active_anim == "dash"
 		_active_anim = desired
 		_anim_player.speed_scale = pace
-		var blend_time: float = 0.04 if leaving_dash else 0.13
-		if desired == "slide":
-			blend_time = 0.045 if hero_id == 1 else 0.09
-		_anim_player.play(desired, blend_time)
+		var blend_time: float = 0.15
+		if leaving_dash:
+			blend_time = 0.06
+		elif desired == "slide":
+			blend_time = 0.07 if hero_id == 1 else (0.09 if hero_id == 2 else 0.11)
+		elif desired == "heavy_block":
+			blend_time = 0.10
+		elif desired == "crouch" or desired == "crouch_walk":
+			blend_time = 0.14
+		elif desired == "idle":
+			blend_time = 0.20
+		_anim_player.play(desired, blend_time, pace)
 	else:
 		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, pace, 1.0 - exp(-13.0 * delta))
 
@@ -756,13 +923,18 @@ func _physics_process(delta: float) -> void:
 	else:
 		_jump_buffer_timer = maxf(0.0, _jump_buffer_timer - delta)
 
+	_was_on_floor_prev = _was_on_floor
 	if is_on_floor():
 		_coyote_timer = coyote_time
 		_double_jump_used = false
 		_wall_coyote_timer = 0.0
 		if not _was_on_floor:
-			_land_dip = clampf(absf(velocity.y) * 0.016, 0.0, 0.18)
+			var dip_mult: float = float(hero.get("land_dip_mult", 1.0))
+			var impact_vy: float = maxf(absf(velocity.y), _prev_air_vy)
+			_land_dip = clampf(impact_vy * 0.014 * dip_mult, 0.0, 0.24)
+			_visual_land_offset = clampf(impact_vy * 0.011 * dip_mult, 0.0, 0.16)
 	else:
+		_prev_air_vy = maxf(0.0, -velocity.y)
 		_coyote_timer = maxf(0.0, _coyote_timer - delta)
 		_wall_coyote_timer = maxf(0.0, _wall_coyote_timer - delta)
 		if is_on_wall_only():
@@ -821,6 +993,9 @@ func _physics_process(delta: float) -> void:
 			State.SLIDING:
 				_process_sliding_state(delta, wish_dir, input_active)
 
+		if is_on_floor():
+			_prev_air_vy = 0.0
+
 		var was_grounded: bool = is_on_floor() or _coyote_timer > 0.0
 		var pre_pos: Vector3 = global_position
 		var pre_vel: Vector3 = velocity
@@ -833,6 +1008,9 @@ func _physics_process(delta: float) -> void:
 		visual_flags |= ANIM_CROUCH_HELD
 	if _dash_timer > 0.0 and _dash_pose_active and not is_bulldozer_charging and not is_shield_slamming:
 		visual_flags |= ANIM_DASHING | _dash_pose_phase
+	var aegis_flying: bool = (hero_id == 2 and not is_on_floor() and input_active and Input.is_action_pressed("dash") and smoke_meter > 0.001)
+	if hero_id == 2 and (is_smoke_mode or is_combat_hovering or aegis_flying):
+		visual_flags |= ANIM_FLOATING
 	hero_motion_sample = Vector3(Vector2(displacement.x, displacement.z).length() / maxf(delta, 0.001), velocity.y, float(visual_flags))
 
 	if not is_on_floor() and is_on_wall_only():
@@ -1153,10 +1331,16 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 	var horiz_speed: float = horiz_vel.length()
 	var spd_mult: float = _get_effective_speed_mult()
 	var air_mult: float = float(hero.get("air_accel_mult", 1.0))
+	var eff_grav: float = _get_hero_gravity()
+	var eff_jump: float = _get_hero_jump_velocity()
+	var eff_g_accel: float = ground_accel * float(hero.get("ground_accel_mult", 1.0))
+	var eff_g_decel: float = ground_decel * float(hero.get("ground_decel_mult", 1.0))
 
-	if is_on_floor() and input_active and _slide_cd_timer <= 0.0 and Input.is_action_pressed("crouch") and horiz_speed >= slide_min_speed:
-		_enter_slide(horiz_vel, wish_dir)
-		return
+	if is_on_floor() and input_active and _slide_cd_timer <= 0.0 and Input.is_action_pressed("crouch"):
+		var land_boost: float = clampf(_prev_air_vy * air_slide_landing_bonus, 0.0, 2.2) if not _was_on_floor_prev else 0.0
+		if horiz_speed + land_boost >= slide_min_speed:
+			_enter_slide(horiz_vel, wish_dir, land_boost)
+			return
 
 	if is_on_floor() or _coyote_timer > 0.0:
 		var target_speed: float = run_speed * spd_mult
@@ -1169,16 +1353,16 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 			if wish_dir != Vector3.ZERO:
 				if horiz_speed > target_speed and horiz_vel.normalized().dot(wish_dir) > 0.25:
 					var decayed_spd: float = maxf(target_speed, horiz_speed - overspeed_decay * delta)
-					var steered: Vector3 = horiz_vel.normalized().lerp(wish_dir, clampf(ground_accel * delta * 0.4, 0.0, 1.0)).normalized()
+					var steered: Vector3 = horiz_vel.normalized().lerp(wish_dir, clampf(eff_g_accel * delta * 0.4, 0.0, 1.0)).normalized()
 					horiz_vel = steered * decayed_spd
 				else:
-					horiz_vel = horiz_vel.lerp(wish_dir * target_speed, clampf(ground_accel * delta, 0.0, 1.0))
+					horiz_vel = horiz_vel.lerp(wish_dir * target_speed, clampf(eff_g_accel * delta, 0.0, 1.0))
 			else:
-				horiz_vel = horiz_vel.lerp(Vector3.ZERO, clampf(ground_decel * delta, 0.0, 1.0))
+				horiz_vel = horiz_vel.lerp(Vector3.ZERO, clampf(eff_g_decel * delta, 0.0, 1.0))
 			velocity.x = horiz_vel.x
 			velocity.z = horiz_vel.z
 		else:
-			velocity.y -= gravity * delta
+			velocity.y -= eff_grav * delta
 
 		if _jump_buffer_timer > 0.0:
 			_jump_buffer_timer = 0.0
@@ -1191,9 +1375,9 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 				var dj_speed: float = maxf(horiz_speed, dash_speed * spd_mult * 0.94)
 				velocity.x = d_dir.x * dj_speed
 				velocity.z = d_dir.z * dj_speed
-				velocity.y = jump_velocity * 0.96
+				velocity.y = eff_jump * 0.96
 			else:
-				velocity.y = jump_velocity
+				velocity.y = eff_jump
 			return
 	else:
 		if hero_id == 2 and not is_smoke_mode:
@@ -1203,7 +1387,7 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 			elif input_active and Input.is_action_pressed("dash") and smoke_meter > 0.001:
 				is_combat_hovering = false
 				smoke_meter = maxf(0.0, smoke_meter - delta)
-				velocity.y = clampf(velocity.y + (gravity + smoke_flight_up_accel) * delta, -2.0, smoke_flight_max_vy)
+				velocity.y = clampf(velocity.y + (eff_grav + smoke_flight_up_accel) * delta, -2.0, smoke_flight_max_vy)
 				if wish_dir != Vector3.ZERO:
 					var fly_target: Vector3 = wish_dir * (forest_flight_speed * spd_mult)
 					horiz_vel = horiz_vel.lerp(fly_target, clampf(air_accel * delta * 0.75, 0.0, 1.0))
@@ -1212,7 +1396,7 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 			elif input_active and Input.is_action_pressed("jump"):
 				is_combat_hovering = true
 				if velocity.y > 0.0:
-					velocity.y = maxf(0.0, velocity.y - gravity * delta)
+					velocity.y = maxf(0.0, velocity.y - eff_grav * delta)
 				else:
 					velocity.y = 0.0
 			elif smoke_meter <= 0.001 and time_since_last_damage_dealt <= combat_hover_window:
@@ -1220,9 +1404,9 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 				velocity.y = 0.0
 			else:
 				is_combat_hovering = false
-				velocity.y -= gravity * delta
+				velocity.y -= eff_grav * delta
 		elif _dash_timer <= 0.0:
-			velocity.y -= gravity * delta
+			velocity.y -= eff_grav * delta
 		else:
 			velocity.y = lerpf(velocity.y, 0.0, minf(1.0, delta * 10.0))
 
@@ -1252,7 +1436,7 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 					velocity.x = wish_dir.x * (run_speed * spd_mult)
 					velocity.z = wish_dir.z * (run_speed * spd_mult)
 
-func _enter_slide(horiz_vel: Vector3, wish_dir: Vector3) -> void:
+func _enter_slide(horiz_vel: Vector3, wish_dir: Vector3, land_boost: float = 0.0) -> void:
 	_dash_pose_active = false
 	state = State.SLIDING
 	_slide_cd_timer = slide_cooldown
@@ -1261,13 +1445,21 @@ func _enter_slide(horiz_vel: Vector3, wish_dir: Vector3) -> void:
 		dir = -global_transform.basis.z
 		dir.y = 0.0
 		dir = dir.normalized()
-	var burst_speed: float = clampf(maxf(horiz_vel.length() * 1.25, slide_burst_speed), slide_min_speed, slide_max_speed)
-	velocity.x = dir.x * burst_speed
-	velocity.z = dir.z * burst_speed
+	_slide_dir = dir
+	var burst_mult: float = float(hero.get("slide_burst_mult", 1.0))
+	var target_burst: float = clampf(maxf((horiz_vel.length() + land_boost) * 1.22, slide_burst_speed * burst_mult), slide_min_speed, slide_max_speed)
+	var start_speed: float = lerpf(horiz_vel.length(), target_burst, 0.78)
+	_slide_burst_goal = target_burst
+	_slide_entry_left = slide_entry_blend_time
+	velocity.x = dir.x * start_speed
+	velocity.z = dir.z * start_speed
 
 func _process_sliding_state(delta: float, wish_dir: Vector3, input_active: bool) -> void:
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var horiz_speed: float = horiz_vel.length()
+	var eff_grav: float = _get_hero_gravity()
+	var eff_friction: float = slide_friction * float(hero.get("slide_friction_mult", 1.0))
+	var eff_steer: float = slide_steer_accel * float(hero.get("slide_steer_mult", 1.0))
 
 	if is_on_floor():
 		var floor_n: Vector3 = get_floor_normal()
@@ -1278,15 +1470,23 @@ func _process_sliding_state(delta: float, wish_dir: Vector3, input_active: bool)
 				horiz_vel += slope_dir * slide_slope_accel * delta
 
 		if wish_dir != Vector3.ZERO and horiz_speed > 0.1:
-			var steered_dir: Vector3 = horiz_vel.normalized().lerp(wish_dir, clampf(slide_steer_accel * delta * 0.48, 0.0, 1.0)).normalized()
+			var steered_dir: Vector3 = horiz_vel.normalized().lerp(wish_dir, clampf(eff_steer * delta * 0.48, 0.0, 1.0)).normalized()
 			horiz_vel = steered_dir * horiz_vel.length()
+			_slide_dir = steered_dir
 
-		var damped_speed: float = maxf(0.0, horiz_vel.length() - slide_friction * delta)
-		damped_speed = minf(damped_speed, slide_max_speed)
-		if horiz_vel.length_squared() > 0.0001:
-			horiz_vel = horiz_vel.normalized() * damped_speed
+		if _slide_entry_left > 0.0:
+			_slide_entry_left = maxf(0.0, _slide_entry_left - delta)
+			var dir_now: Vector3 = horiz_vel.normalized() if horiz_vel.length_squared() > 0.0001 else _slide_dir
+			var eased_spd: float = lerpf(horiz_vel.length(), maxf(horiz_vel.length(), _slide_burst_goal), 1.0 - exp(-22.0 * delta))
+			horiz_vel = dir_now * minf(eased_spd, slide_max_speed)
+		else:
+			var damped_speed: float = maxf(0.0, horiz_vel.length() - eff_friction * delta)
+			damped_speed = minf(damped_speed, slide_max_speed)
+			if horiz_vel.length_squared() > 0.0001:
+				horiz_vel = horiz_vel.normalized() * damped_speed
 	else:
-		velocity.y -= gravity * delta
+		_slide_entry_left = maxf(0.0, _slide_entry_left - delta)
+		velocity.y -= eff_grav * delta
 
 	velocity.x = horiz_vel.x
 	velocity.z = horiz_vel.z
@@ -1294,16 +1494,18 @@ func _process_sliding_state(delta: float, wish_dir: Vector3, input_active: bool)
 	if _jump_buffer_timer > 0.0 and (is_on_floor() or _coyote_timer > 0.0):
 		_jump_buffer_timer = 0.0
 		_coyote_timer = 0.0
+		_slide_entry_left = 0.0
 		var boosted: Vector3 = horiz_vel * slide_jump_boost
 		if boosted.length() > slide_max_speed:
 			boosted = boosted.normalized() * slide_max_speed
 		velocity.x = boosted.x
 		velocity.z = boosted.z
-		velocity.y = jump_velocity * 1.05
+		velocity.y = _get_hero_jump_velocity() * 1.05
 		state = State.NORMAL
 		return
 
 	if not input_active or not Input.is_action_pressed("crouch") or horiz_vel.length() < slide_exit_speed:
+		_slide_entry_left = 0.0
 		state = State.NORMAL
 
 func _perform_wall_jump(wish_dir: Vector3, raw_wall_normal: Vector3) -> void:
@@ -2307,7 +2509,7 @@ func _update_camera_feel(delta: float) -> void:
 	var lat_speed: float = horiz_vel.dot(right_axis)
 	var target_roll: float = 0.0
 	if state == State.SLIDING:
-		target_roll = deg_to_rad(-2.8)
+		target_roll = deg_to_rad(-2.0) + clampf(-lat_speed * 0.0055, -0.09, 0.09)
 	elif state == State.MANTLING:
 		target_roll = deg_to_rad(-2.2)
 	else:
