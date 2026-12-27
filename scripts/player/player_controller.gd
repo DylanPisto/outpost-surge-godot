@@ -5,6 +5,7 @@ enum State { NORMAL, SLIDING, MANTLING }
 
 @export_group("Sync State")
 @export var state: int = State.NORMAL
+@export var hero_id: int = 1 # 0=Vanguard (Tank), 1=Phantom (DPS), 2=Aegis (Healer)
 
 @export_group("Core Movement")
 @export var walk_speed: float = 7.2
@@ -21,7 +22,7 @@ enum State { NORMAL, SLIDING, MANTLING }
 @export var jump_buffer_time: float = 0.12
 @export var mouse_sensitivity: float = 0.0022
 
-@export_group("3-Bar Stamina")
+@export_group("3-Bar Stamina (Deadlock)")
 @export var max_stamina_bars: float = 3.0
 @export var stamina_regen_delay: float = 0.6
 @export var stamina_regen_rate: float = 0.62
@@ -54,29 +55,76 @@ enum State { NORMAL, SLIDING, MANTLING }
 @export var mantle_forward_offset: float = 0.22
 @export var mantle_exit_speed: float = 4.6
 
+@export_group("Combat & Defense (Abilities Spec)")
+@export var melee_cd: float = 1.8
+@export var melee_lunge_speed: float = 13.0
+@export var melee_range: float = 3.0
+@export var melee_arc_deg: float = 60.0
+@export var melee_dmg: float = 48.0
+@export var parry_window: float = 0.28
+@export var parry_stagger_sec: float = 0.8
+@export var parry_whiff_cd: float = 3.5
+
+@export_group("Tank Shield & Bash")
+@export var shield_meter_max: float = 500.0
+@export var block_arc_deg: float = 120.0
+@export var shield_regen_rate: float = 60.0
+@export var shield_regen_delay: float = 2.0
+@export var shield_break_lockout: float = 4.0
+@export var bash_min_radius: float = 2.5
+@export var bash_max_radius: float = 8.0
+@export var bash_min_dmg: float = 40.0
+@export var bash_max_dmg: float = 110.0
+
 @export_group("Camera Feel")
 @export var base_fov: float = 80.0
 @export var fast_fov: float = 91.0
 
 @onready var collision_shape: CollisionShape3D = $CollisionShape3D
+@onready var visual_root: Node3D = $VisualRoot
+@onready var block_barrier: MeshInstance3D = $BlockBarrier
+@onready var parry_aura: MeshInstance3D = $ParryAura
 @onready var head: Node3D = $Head
 @onready var camera_arm: SpringArm3D = $Head/CameraArm
 @onready var camera: Camera3D = $Head/CameraArm/Camera3D
-@onready var visor_mesh: MeshInstance3D = $Head/Visor
-@onready var body_mesh: MeshInstance3D = $BodyMesh
 @onready var waist_ray: RayCast3D = $WaistRay
 @onready var wall_ray: RayCast3D = $WallRay
 @onready var ledge_ray: RayCast3D = $LedgeRay
 @onready var hud: CanvasLayer = $PlayerHud
-@onready var state_label: Label = $PlayerHud/TopLeftPanel/VBox/StateLabel
-@onready var speed_label: Label = $PlayerHud/TopLeftPanel/VBox/SpeedLabel
-@onready var peer_label: Label = $PlayerHud/TopLeftPanel/VBox/PeerLabel
+@onready var parry_flash: ColorRect = $PlayerHud/ParryFlash
+@onready var hero_badge: Label = $PlayerHud/TopBar/HBox/HeroBadge
+@onready var state_label: Label = $PlayerHud/TopBar/HBox/StateLabel
+@onready var speed_label: Label = $PlayerHud/TopBar/HBox/SpeedLabel
+@onready var peer_label: Label = $PlayerHud/TopBar/HBox/PeerLabel
+@onready var hitmarker: Control = $PlayerHud/ReticleAnchor/Hitmarker
+@onready var hitmarker_tl: ColorRect = $PlayerHud/ReticleAnchor/Hitmarker/TL
+@onready var hitmarker_tr: ColorRect = $PlayerHud/ReticleAnchor/Hitmarker/TR
+@onready var hitmarker_bl: ColorRect = $PlayerHud/ReticleAnchor/Hitmarker/BL
+@onready var hitmarker_br: ColorRect = $PlayerHud/ReticleAnchor/Hitmarker/BR
+@onready var callout_panel: PanelContainer = $PlayerHud/ReticleAnchor/CalloutPanel
+@onready var callout_label: Label = $PlayerHud/ReticleAnchor/CalloutPanel/CalloutLabel
 @onready var stamina_bar_1: ProgressBar = $PlayerHud/ReticleAnchor/DeadlockStamina/StaminaRow/Bar1
 @onready var stamina_bar_2: ProgressBar = $PlayerHud/ReticleAnchor/DeadlockStamina/StaminaRow/Bar2
 @onready var stamina_bar_3: ProgressBar = $PlayerHud/ReticleAnchor/DeadlockStamina/StaminaRow/Bar3
 @onready var stamina_hint: Label = $PlayerHud/ReticleAnchor/DeadlockStamina/StaminaHint
+@onready var hp_label: Label = $PlayerHud/BottomLeft/VBox/HpLabel
+@onready var hp_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/HpBar
+@onready var melee_label: Label = $PlayerHud/BottomLeft/VBox/MeleeLabel
+@onready var defense_label: Label = $PlayerHud/BottomLeft/VBox/DefenseLabel
+@onready var shield_bar: ProgressBar = $PlayerHud/BottomLeft/VBox/ShieldBar
+@onready var weapon_label: Label = $PlayerHud/BottomRight/VBox/WeaponLabel
+@onready var ammo_label: Label = $PlayerHud/BottomRight/VBox/AmmoLabel
 
 var gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity", 20.0) as float
+var hero: Dictionary = {}
+var hp: float = 105.0
+var max_hp: float = 105.0
+var ammo: int = 36
+var max_ammo: int = 36
+var reloading: bool = false
+var reload_left: float = 0.0
+var shot_cd: float = 0.0
+
 var stamina_bars: float = 3.0
 var _stamina_delay_timer: float = 0.0
 var _stamina_fail_flash: float = 0.0
@@ -93,6 +141,26 @@ var _double_jump_used: bool = false
 var _was_on_floor: bool = false
 var _land_dip: float = 0.0
 
+var melee_cd_left: float = 0.0
+var parry_window_left: float = 0.0
+var parry_cd_left: float = 0.0
+var is_blocking: bool = false
+var shield_meter: float = 500.0
+var block_regen_delay_left: float = 0.0
+var block_lockout_left: float = 0.0
+
+var _hitstop_left: float = 0.0
+var _shake_amt: float = 0.0
+var _recoil_pitch: float = 0.0
+var _fov_pulse: float = 0.0
+var _hitmarker_timer: float = 0.0
+var _crit_hitmarker_timer: float = 0.0
+var _parry_flash_timer: float = 0.0
+var _callout_timer: float = 0.0
+var _last_callout: String = ""
+
+var _loaded_hero_id: int = -1
+var _spawn_pos: Vector3 = Vector3(0.0, 0.2, 6.0)
 var _bar_styles_full: Array[StyleBoxFlat] = []
 var _bar_styles_bg: Array[StyleBoxFlat] = []
 
@@ -102,11 +170,14 @@ func _enter_tree() -> void:
 		set_multiplayer_authority(peer_id)
 
 func _ready() -> void:
+	add_to_group("player")
+	_spawn_pos = position
 	floor_max_angle = deg_to_rad(50.0)
 	floor_snap_length = 0.45
 	stamina_bars = max_stamina_bars
 	camera_arm.add_excluded_object(get_rid())
-	visor_mesh.visible = true
+	_setup_fx_materials()
+	select_hero(hero_id)
 
 	if not is_multiplayer_authority():
 		camera.current = false
@@ -123,26 +194,27 @@ func _ready() -> void:
 	waist_ray.enabled = true
 	wall_ray.enabled = true
 	ledge_ray.enabled = true
-	_tint_local_body()
 	_setup_deadlock_stamina_styles()
 	if DisplayServer.get_name() != "headless":
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	_update_hud()
 
-func _process(delta: float) -> void:
-	# Smooth third-person visual pose on local & remote players from synced state
-	var target_scale_y: float = 0.62 if state == State.SLIDING else 1.0
-	var target_tilt_x: float = 0.48 if state == State.SLIDING else (-0.22 if state == State.MANTLING else 0.0)
-	var target_body_y: float = 0.56 if state == State.SLIDING else 0.90
-	body_mesh.scale.y = lerpf(body_mesh.scale.y, target_scale_y, minf(1.0, delta * 14.0))
-	body_mesh.position.y = lerpf(body_mesh.position.y, target_body_y, minf(1.0, delta * 14.0))
-	body_mesh.rotation.x = lerpf(body_mesh.rotation.x, target_tilt_x, minf(1.0, delta * 14.0))
+func _setup_fx_materials() -> void:
+	var b_mat: StandardMaterial3D = StandardMaterial3D.new()
+	b_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	b_mat.albedo_color = Color(0.32, 0.85, 1.0, 0.38)
+	b_mat.emission_enabled = true
+	b_mat.emission = Color(0.32, 0.85, 1.0)
+	b_mat.emission_energy_multiplier = 1.4
+	block_barrier.material_override = b_mat
 
-func _tint_local_body() -> void:
-	var mat: StandardMaterial3D = StandardMaterial3D.new()
-	mat.albedo_color = Color(0.22, 0.78, 0.96, 1.0)
-	mat.roughness = 0.5
-	body_mesh.material_override = mat
+	var p_mat: StandardMaterial3D = StandardMaterial3D.new()
+	p_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	p_mat.albedo_color = Color(1.0, 0.86, 0.25, 0.80)
+	p_mat.emission_enabled = true
+	p_mat.emission = Color(1.0, 0.86, 0.25)
+	p_mat.emission_energy_multiplier = 2.0
+	parry_aura.material_override = p_mat
 
 func _setup_deadlock_stamina_styles() -> void:
 	var bars: Array[ProgressBar] = [stamina_bar_1, stamina_bar_2, stamina_bar_3]
@@ -166,17 +238,115 @@ func _setup_deadlock_stamina_styles() -> void:
 		_bar_styles_bg.append(bg)
 		_bar_styles_full.append(fg)
 
+func select_hero(new_id: int) -> void:
+	hero_id = clampi(new_id, 0, HeroRoster.HEROES.size() - 1)
+	hero = HeroRoster.get_hero(hero_id)
+	max_hp = float(hero["hp"])
+	hp = max_hp
+	max_ammo = int(hero["mag"])
+	ammo = max_ammo
+	reloading = false
+	reload_left = 0.0
+	is_blocking = false
+	parry_window_left = 0.0
+	shield_meter = shield_meter_max
+	block_lockout_left = 0.0
+	_rebuild_hero_model()
+	_trigger_callout("HERO: %s [%s]" % [str(hero["name"]), str(hero["role"])])
+
+func _rebuild_hero_model() -> void:
+	_loaded_hero_id = hero_id
+	for child: Node in visual_root.get_children():
+		child.queue_free()
+
+	var current_hero: Dictionary = HeroRoster.get_hero(hero_id)
+	var glb_path: String = str(current_hero["glb"])
+	var model_scale: float = float(current_hero.get("model_scale", 1.0))
+	if ResourceLoader.exists(glb_path):
+		var packed: PackedScene = load(glb_path) as PackedScene
+		if packed != null:
+			var inst: Node3D = packed.instantiate() as Node3D
+			if inst != null:
+				# glTF hero + weapons face +Z; rotate PI to face -Z forward along look direction
+				inst.rotation.y = PI
+				inst.scale = Vector3.ONE * model_scale
+				visual_root.add_child(inst)
+				return
+
+	# Clean colored fallback capsule if asset missing
+	var mi: MeshInstance3D = MeshInstance3D.new()
+	var cap: CapsuleMesh = CapsuleMesh.new()
+	cap.radius = 0.4
+	cap.height = 1.8
+	mi.mesh = cap
+	mi.position = Vector3(0.0, 0.9, 0.0)
+	var mat: StandardMaterial3D = StandardMaterial3D.new()
+	mat.albedo_color = current_hero["color"] as Color
+	mi.material_override = mat
+	visual_root.add_child(mi)
+
+func _reset_gym_state() -> void:
+	position = _spawn_pos
+	velocity = Vector3.ZERO
+	state = State.NORMAL
+	hp = max_hp
+	stamina_bars = max_stamina_bars
+	ammo = max_ammo
+	reloading = false
+	melee_cd_left = 0.0
+	parry_window_left = 0.0
+	parry_cd_left = 0.0
+	is_blocking = false
+	shield_meter = shield_meter_max
+	block_lockout_left = 0.0
+	_trigger_callout("GYM RESET")
+
+func apply_bounce_impulse(impulse: Vector3) -> void:
+	if state == State.MANTLING:
+		return
+	state = State.NORMAL
+	_double_jump_used = false
+	if absf(impulse.x) > 0.1 or absf(impulse.z) > 0.1:
+		velocity = impulse
+	else:
+		velocity.y = maxf(velocity.y, impulse.y)
+	_fov_pulse = maxf(_fov_pulse, 5.0)
+	_trigger_callout("BOUNCE PAD!")
+
+func _process(delta: float) -> void:
+	if _loaded_hero_id != hero_id:
+		_rebuild_hero_model()
+
+	# Smooth visual pose on both local & remote co-op players from synced state
+	var target_scale_y: float = 0.65 if state == State.SLIDING else 1.0
+	var target_tilt_x: float = 0.45 if state == State.SLIDING else (-0.22 if state == State.MANTLING else 0.0)
+	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, minf(1.0, delta * 14.0))
+	visual_root.rotation.x = lerpf(visual_root.rotation.x, target_tilt_x, minf(1.0, delta * 14.0))
+	block_barrier.visible = is_blocking
+	parry_aura.visible = parry_window_left > 0.0
+	if parry_aura.visible:
+		parry_aura.rotate_z(delta * 10.0)
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_multiplayer_authority():
 		return
 
 	if event is InputEventKey:
 		var key_ev: InputEventKey = event as InputEventKey
-		if key_ev.pressed and not key_ev.echo and key_ev.keycode == KEY_ESCAPE:
-			if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
-				Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-			else:
-				Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+		if key_ev.pressed and not key_ev.echo:
+			if key_ev.keycode == KEY_ESCAPE:
+				if Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
+					Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+				else:
+					Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+			elif key_ev.keycode == KEY_F1:
+				select_hero(0)
+			elif key_ev.keycode == KEY_F2:
+				select_hero(1)
+			elif key_ev.keycode == KEY_F3:
+				select_hero(2)
+			elif key_ev.keycode == KEY_B:
+				_reset_gym_state()
 
 	if event is InputEventMouseButton:
 		var mb_ev: InputEventMouseButton = event as InputEventMouseButton
@@ -194,10 +364,13 @@ func _physics_process(delta: float) -> void:
 	if not is_multiplayer_authority():
 		return
 
-	_tick_stamina(delta)
-	_dash_timer = maxf(0.0, _dash_timer - delta)
-	_slide_cd_timer = maxf(0.0, _slide_cd_timer - delta)
-	_stamina_fail_flash = maxf(0.0, _stamina_fail_flash - delta)
+	if _hitstop_left > 0.0:
+		_hitstop_left = maxf(0.0, _hitstop_left - delta)
+		_update_camera_feel(delta)
+		_update_hud()
+		return
+
+	_tick_timers(delta)
 
 	if Input.is_action_just_pressed("jump"):
 		_jump_buffer_timer = jump_buffer_time
@@ -218,12 +391,16 @@ func _physics_process(delta: float) -> void:
 			_last_wall_normal = get_wall_normal()
 	_was_on_floor = is_on_floor()
 
+	var input_active: bool = (Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED or DisplayServer.get_name() == "headless")
 	if state == State.MANTLING:
 		_update_camera_feel(delta)
 		_update_hud()
 		return
 
-	var input_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	if input_active:
+		_handle_combat_inputs()
+
+	var input_vec: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back") if input_active else Vector2.ZERO
 	var wish_dir: Vector3 = (global_transform.basis * Vector3(input_vec.x, 0.0, input_vec.y))
 	wish_dir.y = 0.0
 	if wish_dir.length_squared() > 0.001:
@@ -231,14 +408,14 @@ func _physics_process(delta: float) -> void:
 	else:
 		wish_dir = Vector3.ZERO
 
-	if Input.is_action_just_pressed("sprint") and state != State.MANTLING:
+	if input_active and Input.is_action_just_pressed("sprint") and state != State.MANTLING:
 		_try_sprint_dash(wish_dir)
 
 	match state:
 		State.NORMAL:
-			_process_normal_state(delta, wish_dir)
+			_process_normal_state(delta, wish_dir, input_active)
 		State.SLIDING:
-			_process_sliding_state(delta, wish_dir)
+			_process_sliding_state(delta, wish_dir, input_active)
 
 	move_and_slide()
 	if not is_on_floor() and is_on_wall_only():
@@ -256,12 +433,74 @@ func consume_stamina(cost: float) -> bool:
 	_stamina_delay_timer = stamina_regen_delay
 	return true
 
-func _tick_stamina(delta: float) -> void:
+func _tick_timers(delta: float) -> void:
 	if _stamina_delay_timer > 0.0:
 		_stamina_delay_timer = maxf(0.0, _stamina_delay_timer - delta)
-		return
-	if stamina_bars < max_stamina_bars:
+	elif stamina_bars < max_stamina_bars:
 		stamina_bars = minf(max_stamina_bars, stamina_bars + stamina_regen_rate * delta)
+
+	_dash_timer = maxf(0.0, _dash_timer - delta)
+	_slide_cd_timer = maxf(0.0, _slide_cd_timer - delta)
+	_stamina_fail_flash = maxf(0.0, _stamina_fail_flash - delta)
+
+	if melee_cd_left > 0.0:
+		melee_cd_left = maxf(0.0, melee_cd_left - delta)
+	if parry_cd_left > 0.0:
+		parry_cd_left = maxf(0.0, parry_cd_left - delta)
+	if parry_window_left > 0.0:
+		parry_window_left -= delta
+		if parry_window_left <= 0.0:
+			parry_window_left = 0.0
+			parry_cd_left = parry_whiff_cd
+			_trigger_callout("PARRY WHIFF (%.1fs CD)" % parry_whiff_cd)
+			VfxManager.spawn_popup(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "PARRY WHIFF", Color(0.58, 0.64, 0.72))
+
+	if block_lockout_left > 0.0:
+		block_lockout_left = maxf(0.0, block_lockout_left - delta)
+	elif not is_blocking and shield_meter < shield_meter_max:
+		if block_regen_delay_left > 0.0:
+			block_regen_delay_left = maxf(0.0, block_regen_delay_left - delta)
+		else:
+			shield_meter = minf(shield_meter_max, shield_meter + shield_regen_rate * delta)
+
+	if reloading:
+		reload_left -= delta
+		if reload_left <= 0.0:
+			reloading = false
+			ammo = max_ammo
+	if shot_cd > 0.0:
+		shot_cd = maxf(0.0, shot_cd - delta)
+	if _callout_timer > 0.0:
+		_callout_timer = maxf(0.0, _callout_timer - delta)
+	if _hitmarker_timer > 0.0:
+		_hitmarker_timer = maxf(0.0, _hitmarker_timer - delta)
+	if _crit_hitmarker_timer > 0.0:
+		_crit_hitmarker_timer = maxf(0.0, _crit_hitmarker_timer - delta)
+	if _parry_flash_timer > 0.0:
+		_parry_flash_timer = maxf(0.0, _parry_flash_timer - delta)
+
+func _handle_combat_inputs() -> void:
+	if Input.is_action_just_pressed("melee") and melee_cd_left <= 0.01:
+		_perform_melee()
+
+	var def_type: String = str(hero.get("defense", "parry"))
+	if def_type == "block":
+		var wants_block: bool = Input.is_action_pressed("defense") and block_lockout_left <= 0.01 and shield_meter > 0.5 and state != State.SLIDING
+		if is_blocking and not wants_block:
+			block_regen_delay_left = shield_regen_delay
+		is_blocking = wants_block
+		if is_blocking:
+			block_regen_delay_left = shield_regen_delay
+	else:
+		is_blocking = false
+		if Input.is_action_just_pressed("defense") and parry_cd_left <= 0.01 and parry_window_left <= 0.01:
+			parry_window_left = parry_window
+			VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.36, 0.95, 1.0), 0.25, 1.5, 0.18)
+
+	if Input.is_action_just_pressed("reload") and not reloading and ammo < max_ammo:
+		_start_reload()
+	if Input.is_action_pressed("fire") and not is_blocking and not reloading and shot_cd <= 0.0:
+		_fire_weapon()
 
 func _try_sprint_dash(wish_dir: Vector3) -> void:
 	if not consume_stamina(dash_stamina_cost):
@@ -271,35 +510,38 @@ func _try_sprint_dash(wish_dir: Vector3) -> void:
 		dash_dir = -global_transform.basis.z
 		dash_dir.y = 0.0
 		dash_dir = dash_dir.normalized()
+	var spd_mult: float = float(hero.get("speed_mult", 1.0))
 	var current_h: float = Vector2(velocity.x, velocity.z).length()
-	var target_h: float = maxf(current_h, dash_speed)
+	var target_h: float = maxf(current_h, dash_speed * spd_mult)
 	velocity.x = dash_dir.x * target_h
 	velocity.z = dash_dir.z * target_h
-	# Air-dash suspends fall briefly for clean Deadlock gap clearing
 	if not is_on_floor():
 		velocity.y = maxf(velocity.y, 1.8)
 	_dash_timer = dash_duration
 	if state == State.SLIDING:
 		state = State.NORMAL
 
-func _process_normal_state(delta: float, wish_dir: Vector3) -> void:
+func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) -> void:
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var horiz_speed: float = horiz_vel.length()
+	var spd_mult: float = float(hero.get("speed_mult", 1.0))
+	var air_mult: float = float(hero.get("air_accel_mult", 1.0))
 
-	# Enter Slide if crouched while moving fast on ground (off cooldown)
-	if is_on_floor() and _slide_cd_timer <= 0.0 and Input.is_action_pressed("crouch") and horiz_speed >= slide_min_speed:
+	if is_on_floor() and input_active and _slide_cd_timer <= 0.0 and Input.is_action_pressed("crouch") and horiz_speed >= slide_min_speed:
 		_enter_slide(horiz_vel, wish_dir)
 		return
 
 	if is_on_floor() or _coyote_timer > 0.0:
-		var target_speed: float = sprint_speed if Input.is_action_pressed("sprint") else walk_speed
+		var sprinting: bool = input_active and Input.is_action_pressed("sprint")
+		var target_speed: float = (sprint_speed if sprinting else walk_speed) * spd_mult
+		if is_blocking:
+			target_speed *= 0.60
 		if _dash_timer > 0.0:
-			target_speed = maxf(target_speed, dash_speed * 0.92)
+			target_speed = maxf(target_speed, dash_speed * spd_mult * 0.92)
 
 		if is_on_floor():
 			if wish_dir != Vector3.ZERO:
 				if horiz_speed > target_speed and horiz_vel.normalized().dot(wish_dir) > 0.25:
-					# Preserve over-speed smoothly (slide-hops / dash-jumps flow without brick-walling)
 					var decayed_spd: float = maxf(target_speed, horiz_speed - overspeed_decay * delta)
 					var steered: Vector3 = horiz_vel.normalized().lerp(wish_dir, clampf(ground_accel * delta * 0.4, 0.0, 1.0)).normalized()
 					horiz_vel = steered * decayed_spd
@@ -316,11 +558,10 @@ func _process_normal_state(delta: float, wish_dir: Vector3) -> void:
 			_jump_buffer_timer = 0.0
 			_coyote_timer = 0.0
 			if _dash_timer > 0.0:
-				# Deadlock Dash-Jump: horizontal burst leap
 				var d_dir: Vector3 = horiz_vel.normalized() if horiz_speed > 0.2 else -global_transform.basis.z
 				d_dir.y = 0.0
 				d_dir = d_dir.normalized()
-				var dj_speed: float = maxf(horiz_speed, dash_speed * 0.94)
+				var dj_speed: float = maxf(horiz_speed, dash_speed * spd_mult * 0.94)
 				velocity.x = d_dir.x * dj_speed
 				velocity.z = d_dir.z * dj_speed
 				velocity.y = jump_velocity * 0.96
@@ -328,24 +569,20 @@ func _process_normal_state(delta: float, wish_dir: Vector3) -> void:
 				velocity.y = jump_velocity
 			return
 	else:
-		# Gravity suspended briefly during active air-dash
 		if _dash_timer <= 0.0:
 			velocity.y -= gravity * delta
 		else:
 			velocity.y = lerpf(velocity.y, 0.0, minf(1.0, delta * 10.0))
 
 		if wish_dir != Vector3.ZERO:
-			# Crisp Source/Deadlock air strafe: steer smoothly while keeping existing high-speed arc
-			var desired_air: Vector3 = wish_dir * maxf(horiz_speed, walk_speed)
-			horiz_vel = horiz_vel.lerp(desired_air, clampf(air_accel * delta * 0.48, 0.0, 1.0))
+			var desired_air: Vector3 = wish_dir * maxf(horiz_speed, walk_speed * spd_mult)
+			horiz_vel = horiz_vel.lerp(desired_air, clampf(air_accel * air_mult * delta * 0.48, 0.0, 1.0))
 			velocity.x = horiz_vel.x
 			velocity.z = horiz_vel.z
 
-		# 1. Smooth Two-Phase Mantle while airborne and holding jump
-		if _try_start_mantle():
+		if input_active and _try_start_mantle():
 			return
 
-		# 2. Controlled, Directional Infinite Wall-Jump (refreshes double-jump)
 		if (is_on_wall_only() or _wall_coyote_timer > 0.0) and _jump_buffer_timer > 0.0:
 			_jump_buffer_timer = 0.0
 			_double_jump_used = false
@@ -353,14 +590,13 @@ func _process_normal_state(delta: float, wish_dir: Vector3) -> void:
 			_perform_wall_jump(wish_dir, wn)
 			return
 
-		# 3. Free Deadlock-style Double Jump mid-air (once per air/wall chain)
 		if not _double_jump_used and _jump_buffer_timer > 0.0:
 			_jump_buffer_timer = 0.0
 			_double_jump_used = true
 			velocity.y = double_jump_velocity
-			if wish_dir != Vector3.ZERO and horiz_speed < walk_speed:
-				velocity.x = wish_dir.x * walk_speed
-				velocity.z = wish_dir.z * walk_speed
+			if wish_dir != Vector3.ZERO and horiz_speed < walk_speed * spd_mult:
+				velocity.x = wish_dir.x * (walk_speed * spd_mult)
+				velocity.z = wish_dir.z * (walk_speed * spd_mult)
 
 func _enter_slide(horiz_vel: Vector3, wish_dir: Vector3) -> void:
 	state = State.SLIDING
@@ -374,7 +610,7 @@ func _enter_slide(horiz_vel: Vector3, wish_dir: Vector3) -> void:
 	velocity.x = dir.x * burst_speed
 	velocity.z = dir.z * burst_speed
 
-func _process_sliding_state(delta: float, wish_dir: Vector3) -> void:
+func _process_sliding_state(delta: float, wish_dir: Vector3, input_active: bool) -> void:
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var horiz_speed: float = horiz_vel.length()
 
@@ -400,7 +636,6 @@ func _process_sliding_state(delta: float, wish_dir: Vector3) -> void:
 	velocity.x = horiz_vel.x
 	velocity.z = horiz_vel.z
 
-	# Slide-Jump: preserve horizontal momentum + apply 1.15x boost and return cleanly to NORMAL
 	if _jump_buffer_timer > 0.0 and (is_on_floor() or _coyote_timer > 0.0):
 		_jump_buffer_timer = 0.0
 		_coyote_timer = 0.0
@@ -413,7 +648,7 @@ func _process_sliding_state(delta: float, wish_dir: Vector3) -> void:
 		state = State.NORMAL
 		return
 
-	if not Input.is_action_pressed("crouch") or horiz_vel.length() < slide_exit_speed:
+	if not input_active or not Input.is_action_pressed("crouch") or horiz_vel.length() < slide_exit_speed:
 		state = State.NORMAL
 
 func _perform_wall_jump(wish_dir: Vector3, raw_wall_normal: Vector3) -> void:
@@ -433,7 +668,6 @@ func _perform_wall_jump(wish_dir: Vector3, raw_wall_normal: Vector3) -> void:
 		steer = wall_normal
 
 	var launch_horiz: Vector3 = current_horiz * 0.55 + steer * (wall_jump_steer_speed * 0.55)
-
 	var into_wall: float = minf(0.0, launch_horiz.dot(wall_normal))
 	launch_horiz -= wall_normal * into_wall
 
@@ -489,7 +723,6 @@ func _start_mantle_tween(ledge_point: Vector3) -> void:
 	else:
 		fwd = Vector3.FORWARD
 
-	# Smooth curved two-phase vault: blend slightly forward while lifting vertically, then pull onto ledge
 	var lift_pos: Vector3 = Vector3(global_position.x, ledge_point.y + 0.04, global_position.z) + fwd * 0.14
 	var pull_pos: Vector3 = Vector3(ledge_point.x, ledge_point.y + 0.02, ledge_point.z) + fwd * mantle_forward_offset
 
@@ -508,7 +741,6 @@ func _finish_mantle() -> void:
 	_mantle_vault_dip = 0.0
 	state = State.NORMAL
 	_mantle_tween = null
-	# Carry clean forward exit velocity if moving forward so vaulting flows seamlessly
 	if Input.is_action_pressed("move_forward"):
 		var fwd: Vector3 = -global_transform.basis.z
 		fwd.y = 0.0
@@ -517,13 +749,171 @@ func _finish_mantle() -> void:
 			velocity.x = fwd.x * mantle_exit_speed
 			velocity.z = fwd.z * mantle_exit_speed
 
+func _perform_melee() -> void:
+	reloading = false
+	melee_cd_left = melee_cd
+	var fwd: Vector3 = -global_transform.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
+
+	var cur_h: float = Vector2(velocity.x, velocity.z).length()
+	var lunge: float = maxf(cur_h, melee_lunge_speed)
+	velocity.x = fwd.x * lunge
+	velocity.z = fwd.z * lunge
+	_fov_pulse = maxf(_fov_pulse, 3.5)
+
+	var is_bash: bool = (hero_id == 0) and (is_blocking or _dash_timer > 0.0 or state == State.SLIDING or cur_h >= 7.0)
+	var speed_ratio: float = clampf(cur_h / maxf(1.0, sprint_speed), 0.0, 1.5)
+	var cone_r: float = lerpf(bash_min_radius, bash_max_radius, speed_ratio) if is_bash else melee_range
+	var dmg: float = lerpf(bash_min_dmg, bash_max_dmg, speed_ratio) if is_bash else melee_dmg
+	var min_dot: float = cos(deg_to_rad(melee_arc_deg * 0.5))
+	if is_bash:
+		min_dot *= 0.65
+
+	var hits: int = 0
+	for node: Node in get_tree().get_nodes_in_group("dummy"):
+		if not (node is Node3D) or not is_instance_valid(node):
+			continue
+		var dpos: Vector3 = (node as Node3D).global_position
+		var to_d: Vector3 = Vector3(dpos.x - global_position.x, 0.0, dpos.z - global_position.z)
+		var dist: float = to_d.length()
+		if dist > cone_r + 0.6 or absf(dpos.y - global_position.y) > 2.8:
+			continue
+		var dot: float = to_d.normalized().dot(fwd) if dist > 0.05 else 1.0
+		if dist > 1.1 and dot < min_dot:
+			continue
+		var kb_dir: Vector3 = to_d.normalized() if dist > 0.05 else fwd
+		var kb_spd: float = (14.5 + 8.0 * speed_ratio) if is_bash else 12.0
+		node.call("take_damage", dmg, kb_dir * kb_spd + Vector3(0.0, 3.2, 0.0), false, 1.2 if is_bash else 0.35, dpos + Vector3(0.0, 1.1, 0.0))
+		hits += 1
+
+	var hero_col: Color = hero["color"] as Color
+	var fx_col: Color = Color(1.0, 0.68, 0.20) if is_bash else (Color(1.0, 0.88, 0.32) if hits > 0 else hero_col)
+	VfxManager.spawn_cone_arc(get_parent(), global_position + Vector3(0.0, 1.05, 0.0), fwd, cone_r, melee_arc_deg, fx_col, 0.22)
+	if is_bash:
+		_trigger_callout("SHIELD BASH (%.1fm · %d DMG)" % [cone_r, roundi(dmg)])
+	elif hits > 0:
+		_trigger_callout("MELEE HIT x%d!" % hits)
+	if hits > 0:
+		_hitstop_left = 0.045
+		_shake_amt = maxf(_shake_amt, 0.28)
+		_hitmarker_timer = 0.14
+
+func _start_reload() -> void:
+	reloading = true
+	reload_left = float(hero["reload"])
+
+func _fire_weapon() -> void:
+	var infinite_slide: bool = (state == State.SLIDING)
+	if ammo <= 0 and not infinite_slide:
+		_start_reload()
+		return
+	shot_cd = float(hero["fire_interval"])
+	if not infinite_slide:
+		ammo -= 1
+	_recoil_pitch = minf(0.10, _recoil_pitch + (0.028 if hero_id == 0 else 0.008))
+	_shake_amt = maxf(_shake_amt, 0.12 if hero_id == 0 else 0.04)
+
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var cam_from: Vector3 = camera.global_position
+	var cam_dir: Vector3 = -camera.global_transform.basis.z
+	var cam_q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(cam_from, cam_from + cam_dir * 85.0)
+	cam_q.exclude = [get_rid()]
+	var cam_hit: Dictionary = space.intersect_ray(cam_q)
+	var aim_pt: Vector3 = (cam_hit["position"] as Vector3) if not cam_hit.is_empty() else (cam_from + cam_dir * 60.0)
+
+	var right_flat: Vector3 = global_transform.basis.x
+	right_flat.y = 0.0
+	right_flat = right_flat.normalized()
+	var muzzle: Vector3 = global_position + Vector3(0.0, 0.72 if state == State.SLIDING else 1.25, 0.0) + right_flat * 0.35
+	var base_dir: Vector3 = (aim_pt - muzzle).normalized()
+
+	var pellets: int = int(hero["pellets"])
+	var half_rad: float = deg_to_rad(float(hero["spread_deg"]) * (0.75 if infinite_slide else 1.0) * 0.5)
+	var hero_col: Color = hero["color"] as Color
+	for _i: int in range(pellets):
+		var spread_dir: Vector3 = base_dir.rotated(Vector3.UP, randf_range(-half_rad, half_rad)).rotated(right_flat, randf_range(-half_rad, half_rad)).normalized()
+		var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(muzzle, muzzle + spread_dir * 65.0)
+		q.exclude = [get_rid()]
+		var hit: Dictionary = space.intersect_ray(q)
+		var end_pt: Vector3 = (hit["position"] as Vector3) if not hit.is_empty() else (muzzle + spread_dir * 45.0)
+		VfxManager.spawn_tracer(get_parent(), muzzle, end_pt, hero_col, 0.04, 0.075)
+		if not hit.is_empty():
+			var col: Object = hit.get("collider")
+			if col != null and col.has_method("take_damage"):
+				var is_crit: bool = col.has_method("is_point_crit") and bool(col.call("is_point_crit", end_pt))
+				col.call("take_damage", float(hero["dmg"]), spread_dir * (3.5 if hero_id == 0 else 1.0), is_crit, 0.0, end_pt)
+				_hitmarker_timer = 0.14
+				if is_crit:
+					_crit_hitmarker_timer = 0.20
+			else:
+				VfxManager.spawn_burst(get_parent(), end_pt, Color(0.8, 0.85, 0.92), 0.10, 0.35, 0.12)
+	if ammo <= 0 and not infinite_slide:
+		_start_reload()
+
+func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector3.ZERO, is_projectile: bool = false) -> String:
+	var def_type: String = str(hero.get("defense", "parry"))
+	if def_type == "parry" and parry_window_left > 0.0:
+		parry_window_left = 0.0
+		parry_cd_left = 0.25
+		stamina_bars = minf(max_stamina_bars, stamina_bars + 1.0)
+		melee_cd_left = 0.0
+		if not is_projectile and attacker != null and attacker.has_method("take_damage"):
+			attacker.call("take_damage", 0.0, Vector3.ZERO, false, parry_stagger_sec, global_position)
+		_hitstop_left = 0.055
+		_shake_amt = maxf(_shake_amt, 0.36)
+		_fov_pulse = maxf(_fov_pulse, 5.0)
+		_parry_flash_timer = 0.35
+		_trigger_callout("PROJECTILE DEFLECTED! (+1 STAMINA · MELEE RESET)" if is_projectile else "PERFECT PARRY! (+1 STAMINA · MELEE RESET)")
+		VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.05, 0.0), Color(1.0, 0.86, 0.25), 0.35, 2.2, 0.28)
+		VfxManager.spawn_popup(get_parent(), global_position + Vector3(0.0, 2.2, 0.0), "PARRY!", Color(1.0, 0.86, 0.25))
+		return "parried"
+
+	if def_type == "block" and is_blocking and block_lockout_left <= 0.01 and shield_meter > 0.5:
+		var fwd: Vector3 = -global_transform.basis.z
+		fwd.y = 0.0
+		fwd = fwd.normalized()
+		var to_src: Vector3 = Vector3(src_pos.x - global_position.x, 0.0, src_pos.z - global_position.z)
+		var min_dot: float = cos(deg_to_rad(block_arc_deg * 0.5))
+		var is_frontal: bool = to_src.length_squared() < 0.05 or to_src.normalized().dot(fwd) >= min_dot
+		if is_frontal:
+			var absorbed: float = minf(shield_meter, amount)
+			shield_meter = maxf(0.0, shield_meter - amount)
+			amount = maxf(0.0, amount - absorbed)
+			block_regen_delay_left = shield_regen_delay
+			if shield_meter <= 0.01:
+				shield_meter = 0.0
+				is_blocking = false
+				block_lockout_left = shield_break_lockout
+				_trigger_callout("SHIELD BROKEN! LOCKED %.1fs" % shield_break_lockout)
+			else:
+				_trigger_callout("BLOCKED! (%d / %d)" % [roundi(shield_meter), roundi(shield_meter_max)])
+			VfxManager.spawn_burst(get_parent(), global_position + fwd * 0.8 + Vector3(0.0, 1.05, 0.0), Color(0.45, 0.88, 1.0), 0.25, 1.5, 0.22)
+			if amount <= 0.01:
+				return "blocked"
+
+	hp = maxf(0.0, hp - amount)
+	if hp <= 0.0:
+		hp = max_hp
+		_trigger_callout("GYM AUTO-RESPAWN")
+	_shake_amt = maxf(_shake_amt, 0.25)
+	return "hit"
+
+func _trigger_callout(msg: String) -> void:
+	_last_callout = msg
+	_callout_timer = 1.6
+
 func _update_camera_feel(delta: float) -> void:
+	_recoil_pitch = lerpf(_recoil_pitch, 0.0, minf(1.0, delta * 14.0))
+	_fov_pulse = maxf(0.0, _fov_pulse - delta * 16.0)
+	_shake_amt = maxf(0.0, _shake_amt - delta * 1.4)
 	_land_dip = lerpf(_land_dip, 0.0, minf(1.0, delta * 14.0))
-	var base_head_y: float = 0.88 if state == State.SLIDING else 1.60
+
+	var base_head_y: float = 0.92 if state == State.SLIDING else 1.60
 	var target_head_y: float = base_head_y + _mantle_vault_dip - _land_dip
 	head.position.y = lerpf(head.position.y, target_head_y, minf(1.0, delta * 16.0))
+	head.rotation.x = _head_pitch + _recoil_pitch
 
-	# Subtle slide tilt & vault roll
 	var right_axis: Vector3 = global_transform.basis.x
 	var horiz_vel: Vector3 = Vector3(velocity.x, 0.0, velocity.z)
 	var lat_speed: float = horiz_vel.dot(right_axis)
@@ -536,22 +926,30 @@ func _update_camera_feel(delta: float) -> void:
 		target_roll = clampf(-lat_speed * 0.0035, -0.04, 0.04)
 	head.rotation.z = lerpf(head.rotation.z, target_roll, minf(1.0, delta * 12.0))
 
-	# Speed-reactive FOV punch & third-person shoulder pull-back on Dash & Slide
 	var speed_ratio: float = clampf((horiz_vel.length() - walk_speed) / maxf(1.0, dash_speed - walk_speed), 0.0, 1.0)
-	var target_fov: float = lerpf(base_fov, fast_fov, speed_ratio)
+	var target_fov: float = lerpf(base_fov, fast_fov, speed_ratio) + _fov_pulse
 	camera.fov = lerpf(camera.fov, target_fov, minf(1.0, delta * 10.0))
-	camera_arm.spring_length = lerpf(camera_arm.spring_length, lerpf(3.6, 4.25, speed_ratio), minf(1.0, delta * 8.0))
+	camera_arm.spring_length = lerpf(camera_arm.spring_length, lerpf(3.7, 4.35, speed_ratio), minf(1.0, delta * 8.0))
+	camera.h_offset = randf_range(-_shake_amt, _shake_amt) * 0.14
+	camera.v_offset = randf_range(-_shake_amt, _shake_amt) * 0.14
 
 func _update_hud() -> void:
+	hero_badge.text = "%s [%s]" % [str(hero.get("name", "HERO")), str(hero.get("role", "DPS"))]
+	hero_badge.modulate = hero.get("color", Color.WHITE) as Color
+
 	var state_text: String = "NORMAL"
 	if state == State.SLIDING:
 		state_text = "SLIDING"
 	elif state == State.MANTLING:
 		state_text = "MANTLING"
+	state_label.text = "STATE: %s" % state_text
 
 	var horiz_speed: float = Vector2(velocity.x, velocity.z).length()
-	state_label.text = "STATE: %s" % state_text
-	speed_label.text = "SPEED: %.1f m/s" % horiz_speed
+	speed_label.text = "SPD: %.1f m/s" % horiz_speed
+
+	var my_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+	var peer_count: int = (multiplayer.get_peers().size() + 1) if multiplayer.has_multiplayer_peer() else 1
+	peer_label.text = "PEER #%d | CO-OP: %d" % [my_id, peer_count]
 
 	var bars: Array[ProgressBar] = [stamina_bar_1, stamina_bar_2, stamina_bar_3]
 	for i: int in range(3):
@@ -560,17 +958,70 @@ func _update_hud() -> void:
 		if i < _bar_styles_full.size():
 			var fg: StyleBoxFlat = _bar_styles_full[i]
 			var bg: StyleBoxFlat = _bar_styles_bg[i]
-			if _stamina_fail_flash > 0.0 and bar_val < 1.0:
-				bg.border_color = Color(1.0, 0.35, 0.32, 0.98)
-			else:
-				bg.border_color = Color(0.22, 0.32, 0.45, 0.95)
-			if bar_val >= 0.999:
-				fg.bg_color = Color(0.20, 0.90, 1.0, 0.98)
-			else:
-				fg.bg_color = Color(0.95, 0.72, 0.25, 0.88)
-
+			bg.border_color = Color(1.0, 0.35, 0.32, 0.98) if (_stamina_fail_flash > 0.0 and bar_val < 1.0) else Color(0.22, 0.32, 0.45, 0.95)
+			fg.bg_color = Color(0.20, 0.90, 1.0, 0.98) if bar_val >= 0.999 else Color(0.95, 0.72, 0.25, 0.88)
 	stamina_hint.text = "STAMINA  %d / 3" % int(floorf(stamina_bars + 0.001))
 
-	var my_id: int = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
-	var peer_count: int = (multiplayer.get_peers().size() + 1) if multiplayer.has_multiplayer_peer() else 1
-	peer_label.text = "PEER #%d | PLAYERS: %d | WASD · SPACE Jump/Wall/Mantle · CTRL/C Slide · SHIFT Dash" % [my_id, peer_count]
+	hitmarker.visible = _hitmarker_timer > 0.0
+	if hitmarker.visible:
+		var hm_col: Color = Color(1.0, 0.42, 0.16) if _crit_hitmarker_timer > 0.0 else Color.WHITE
+		hitmarker_tl.color = hm_col
+		hitmarker_tr.color = hm_col
+		hitmarker_bl.color = hm_col
+		hitmarker_br.color = hm_col
+
+	parry_flash.visible = _parry_flash_timer > 0.0 or parry_window_left > 0.0
+	callout_panel.visible = _callout_timer > 0.0 and not _last_callout.is_empty()
+	if callout_panel.visible:
+		callout_label.text = _last_callout
+
+	hp_bar.max_value = max_hp
+	hp_bar.value = hp
+	hp_label.text = "HP %d / %d" % [int(ceilf(hp)), int(max_hp)]
+
+	if melee_cd_left <= 0.01:
+		melee_label.text = "[X/MMB] MELEE: READY"
+		melee_label.modulate = Color(0.45, 0.96, 0.56)
+	else:
+		melee_label.text = "[X/MMB] MELEE: %.1fs" % melee_cd_left
+		melee_label.modulate = Color(0.75, 0.78, 0.84)
+
+	var def_type: String = str(hero.get("defense", "parry"))
+	if def_type == "block":
+		shield_bar.visible = true
+		shield_bar.max_value = shield_meter_max
+		shield_bar.value = shield_meter
+		if block_lockout_left > 0.0:
+			defense_label.text = "[RMB] SHIELD BROKEN (%.1fs)" % block_lockout_left
+			defense_label.modulate = Color(1.0, 0.38, 0.32)
+		elif is_blocking:
+			defense_label.text = "[RMB] BLOCKING (%d)" % int(shield_meter)
+			defense_label.modulate = Color(0.32, 0.88, 1.0)
+		else:
+			defense_label.text = "[RMB] HEAVY BLOCK (%d/%d)" % [int(shield_meter), int(shield_meter_max)]
+			defense_label.modulate = Color(0.86, 0.92, 1.0)
+	else:
+		shield_bar.visible = false
+		if parry_window_left > 0.0:
+			defense_label.text = "[RMB] PARRY ACTIVE!"
+			defense_label.modulate = Color(1.0, 0.90, 0.25)
+		elif parry_cd_left > 0.0:
+			defense_label.text = "[RMB] PARRY LOCKED (%.1fs)" % parry_cd_left
+			defense_label.modulate = Color(1.0, 0.45, 0.38)
+		else:
+			defense_label.text = "[RMB] PERFECT PARRY READY"
+			defense_label.modulate = Color(0.45, 0.96, 0.56)
+
+	var wname: String = str(hero.get("weapon_name", "WEAPON"))
+	if state == State.SLIDING:
+		weapon_label.text = "%s (ENDLESS SLIDE)" % wname
+		weapon_label.modulate = Color(0.28, 0.94, 1.0)
+		ammo_label.text = "∞ / %d" % max_ammo
+	elif reloading:
+		weapon_label.text = "%s (RELOADING...)" % wname
+		weapon_label.modulate = Color(1.0, 0.78, 0.30)
+		ammo_label.text = "%d / %d" % [ammo, max_ammo]
+	else:
+		weapon_label.text = wname
+		weapon_label.modulate = Color(0.95, 0.97, 1.0)
+		ammo_label.text = "%d / %d" % [ammo, max_ammo]

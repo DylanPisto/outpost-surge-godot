@@ -1,0 +1,66 @@
+class_name HeroRoster
+extends RefCounted
+
+const HEROES: Array[Dictionary] = [
+	{
+		"id": 0,
+		"name": "VANGUARD",
+		"role": "TANK",
+		"glb": "res://assets/models/heroes/vanguard.glb",
+		"model_scale": 0.92,
+		"hp": 190.0,
+		"speed_mult": 0.92,
+		"air_accel_mult": 0.85,
+		"defense": "block",
+		"weapon_name": "HEAVY SHOTGUN",
+		"mag": 8,
+		"pellets": 8,
+		"spread_deg": 6.0,
+		"fire_interval": 0.58,
+		"dmg": 18.0,
+		"reload": 1.45,
+		"color": Color(1.0, 0.58, 0.21),
+	},
+	{
+		"id": 1,
+		"name": "PHANTOM",
+		"role": "DPS",
+		"glb": "res://assets/models/heroes/phantom.glb",
+		"model_scale": 1.00,
+		"hp": 105.0,
+		"speed_mult": 1.12,
+		"air_accel_mult": 1.20,
+		"defense": "parry",
+		"weapon_name": "DUAL CROSSBOWS",
+		"mag": 36,
+		"pellets": 1,
+		"spread_deg": 1.6,
+		"fire_interval": 0.10,
+		"dmg": 22.0,
+		"reload": 1.12,
+		"color": Color(0.16, 0.86, 1.0),
+	},
+	{
+		"id": 2,
+		"name": "AEGIS",
+		"role": "HEALER",
+		"glb": "res://assets/models/heroes/aegis.glb",
+		"model_scale": 0.96,
+		"hp": 145.0,
+		"speed_mult": 1.00,
+		"air_accel_mult": 1.00,
+		"defense": "parry",
+		"weapon_name": "HEAVY LMG",
+		"mag": 80,
+		"pellets": 1,
+		"spread_deg": 2.4,
+		"fire_interval": 0.095,
+		"dmg": 20.0,
+		"reload": 1.95,
+		"color": Color(0.23, 0.88, 0.49),
+	},
+]
+
+static func get_hero(hero_id: int) -> Dictionary:
+	var idx: int = clampi(hero_id, 0, HEROES.size() - 1)
+	return HEROES[idx]

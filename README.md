@@ -1,23 +1,20 @@
-# Outpost Surge (Godot 4.3 Co-Op Movement Greybox)
+# Outpost Surge (Godot 4.3 Co-Op Greybox)
 
-Godot 4.3 3D listen-server co-op movement greybox built strictly to [AGENTS.md](AGENTS.md) standards (`ENetMultiplayerPeer`, `MultiplayerSpawner`, `MultiplayerSynchronizer`, strict GDScript static typing, `CSGCombiner3D` / `CSGBox3D` collision geometry).
+Godot 4.3 3D listen-server co-op greybox built strictly to [AGENTS.md](AGENTS.md) standards (`ENetMultiplayerPeer`, `MultiplayerSpawner`, `MultiplayerSynchronizer`, strict GDScript static typing, `CSGCombiner3D` / `CSGBox3D` collision geometry), featuring the stylized cyber-medieval hero models (`vanguard.glb`, `phantom.glb`, `aegis.glb`), Deadlock-style movement + 3 stamina bars, Bounce Pads, Cooldown Melee, and Perfect Parry / Heavy Block.
 
 ## Controls
 | Action | Input |
 | :--- | :--- |
 | `move_forward` / `move_back` | `W` / `S` |
 | `move_left` / `move_right` | `A` / `D` |
-| `jump` | `Space` (Jump · Held in-air near ledge = Smooth Two-Phase Mantle · On wall = Infinite Wall-Jump) |
-| `crouch` | `Ctrl` or `C` (Hold while moving fast = Fluid Slide; `Space` while sliding = `1.15x` Slide-Jump) |
+| `jump` | `Space` (Jump · Double Jump · Dash-Jump · Held in-air at ledge = Smooth Curved Mantle · Wall = Controlled Wall-Jump) |
+| `crouch` | `Ctrl` or `C` (Hold while moving fast = Fluid Slide; `Space` while sliding = `1.15x` Slide-Jump; Infinite Ammo while sliding) |
 | `sprint` | `Shift` (Tap = Stamina Dash `1.0` bar · Hold = Sprint) |
-| Mouse / `Esc` | Look / Toggle Mouse Capture |
+| `fire` / `reload` | `LMB` / `R` (Heavy Shotgun / Dual Crossbows / Heavy LMG; orange heads = `1.5x` crit) |
+| `melee` | `X` or `MMB` (`1.8s` CD forward lunge, cancels reload; Tank uses velocity-scaled Shield Bash) |
+| `defense` | `RMB` (**Phantom / Aegis:** `0.28s` Perfect Parry deflects orbs & refunds `+1` Stamina + Melee reset; `3.5s` whiff CD <br> **Vanguard:** Hold Heavy Block absorbing frontal hits from `500` Shield Pool) |
+| Hero Switch / Reset | `F1` Vanguard (Tank) · `F2` Phantom (DPS) · `F3` Aegis (Healer) · `B` Reset |
 
 ## Multiplayer Testing (`127.0.0.1:7777`, up to 4 Players)
-- **Godot Multiple Run Instances:**
-  - Instance 1 arguments: `--host`
-  - Instance 2+ arguments: `--join`
-- **Standalone (`F5` or Windows `OutpostSurge.exe`):** Automatically hosts a listen-server on port `7777` (or joins `127.0.0.1:7777` automatically if another instance is already hosting locally).
-
-## Windows Sync & Meshy Asset Folders
-- Download ready-to-play `OutpostSurge.exe` builds from **GitHub Releases** (`.github/workflows/build-windows.yml`).
-- Use `Windows\PULL_UPDATES.bat` / `Windows\PUSH_UPDATES.bat` to sync with GitHub, and `Meshy\` for 3D `.glb` model uploads/exports.
+- **Godot Multiple Run Instances:** `--host` (instance 1) and `--join` (instance 2+).
+- **Standalone (`F5` or Windows `OutpostSurge.exe`):** Auto-hosts on `7777` or auto-joins `127.0.0.1:7777` if already hosted locally.
