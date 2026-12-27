@@ -782,7 +782,8 @@ func _physics_process(delta: float) -> void:
 			is_combat_hovering = false
 			smoke_meter = minf(smoke_meter_max, smoke_meter + (smoke_meter_max / maxf(0.1, smoke_recharge_time)) * delta)
 
-		if input_active and Input.is_action_just_pressed("sprint") and state != State.MANTLING:
+		var healer_midair: bool = (hero_id == 2 and not is_on_floor() and not is_smoke_mode)
+		if input_active and Input.is_action_just_pressed("sprint") and state != State.MANTLING and not healer_midair:
 			_try_sprint_dash(wish_dir)
 
 		match state:
@@ -1164,10 +1165,21 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 			if _dash_timer > 0.0:
 				is_combat_hovering = false
 				velocity.y = lerpf(velocity.y, 0.0, minf(1.0, delta * 12.0))
-			elif input_active and Input.is_action_pressed("jump") and smoke_meter > 0.001:
+			elif input_active and Input.is_action_pressed("sprint") and smoke_meter > 0.001:
 				is_combat_hovering = false
 				smoke_meter = maxf(0.0, smoke_meter - delta)
 				velocity.y = clampf(velocity.y + (gravity + smoke_flight_up_accel) * delta, -2.0, smoke_flight_max_vy)
+				if wish_dir != Vector3.ZERO:
+					var fly_target: Vector3 = wish_dir * (sprint_speed * spd_mult)
+					horiz_vel = horiz_vel.lerp(fly_target, clampf(air_accel * delta * 0.75, 0.0, 1.0))
+					velocity.x = horiz_vel.x
+					velocity.z = horiz_vel.z
+			elif input_active and Input.is_action_pressed("jump"):
+				is_combat_hovering = true
+				if velocity.y > 0.0:
+					velocity.y = maxf(0.0, velocity.y - gravity * delta)
+				else:
+					velocity.y = 0.0
 			elif smoke_meter <= 0.001 and time_since_last_damage_dealt <= combat_hover_window:
 				is_combat_hovering = true
 				velocity.y = 0.0
@@ -2358,15 +2370,15 @@ func _update_hud() -> void:
 	smoke_bar.visible = (hero_id == 2 and not is_smoke_mode)
 	if smoke_label.visible:
 		if is_smoke_mode:
-			smoke_label.text = "SMOKE FORM: %.1fs (+35%% SPD · HOVER)" % _smoke_mode_left
+			smoke_label.text = "SMOKE FORM: %.1fs (+35%% SPD · GLIDE)" % _smoke_mode_left
 			smoke_label.modulate = Color(0.74, 0.45, 1.0)
 		elif is_combat_hovering:
-			smoke_label.text = "COMBAT HOVER ACTIVE (DEALING DMG!)"
+			smoke_label.text = "HOVERING (HOLD SPACE / DMG LOCK) · SHIFT FLY: %.1fs" % smoke_meter
 			smoke_label.modulate = Color(0.32, 0.98, 0.62)
 		else:
 			smoke_bar.max_value = smoke_meter_max
 			smoke_bar.value = smoke_meter
-			smoke_label.text = "SMOKE FLIGHT: %.1f / %.1fs" % [smoke_meter, smoke_meter_max]
+			smoke_label.text = "[SHIFT] FLY: %.1f / %.1fs · [HOLD SPACE] HOVER" % [smoke_meter, smoke_meter_max]
 			smoke_label.modulate = Color(0.36, 0.94, 0.60)
 
 	var bash_primed: bool = (hero_id == 0) and (is_blocking or Input.is_action_pressed("sprint") or _dash_timer > 0.0 or state == State.SLIDING)
