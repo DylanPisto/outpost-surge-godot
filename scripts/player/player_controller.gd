@@ -141,7 +141,9 @@ const JUMP_MARKS: Array[Vector3] = [Vector3(0.33, 0.52, 0.733), Vector3(0.239, 0
 @export var smoke_speed_bonus: float = 0.35
 @export var smoke_dash_cd_reduction: float = 0.40
 @export var phantom_slice_cd: float = 6.0
-@export var phantom_slice_distance: float = 11.0
+@export var phantom_blade_speed: float = 30.0
+@export var phantom_blade_range: float = 16.0
+@export var phantom_blade_width: float = 2.8
 @export var phantom_slice_dmg: float = 55.0
 @export var phantom_slice_dot_dps: float = 15.0
 @export var phantom_slice_dot_dur: float = 4.0
@@ -765,10 +767,6 @@ func _physics_process(delta: float) -> void:
 		_process_shield_slam(delta, wish_dir)
 		move_and_slide()
 		_post_shield_slam_physics_step()
-	elif is_phantom_slicing:
-		_process_phantom_slice(delta)
-		move_and_slide()
-		_post_phantom_slice_physics_step()
 	elif hero_id == 2 and is_smoke_mode:
 		is_combat_hovering = false
 		floor_snap_length = 0.0
@@ -1031,8 +1029,8 @@ func _handle_combat_inputs() -> void:
 		if Input.is_action_just_pressed("ultimate") and _smoke_form_cd_left <= 0.01 and not is_smoke_mode:
 			activate_smoke_form()
 		if is_smoke_mode:
-			if Input.is_action_just_pressed("ability_1") and _phantom_slice_cd_left <= 0.01 and not is_phantom_slicing:
-				start_phantom_slice()
+			if Input.is_action_just_pressed("ability_1") and _phantom_slice_cd_left <= 0.01:
+				cast_smoke_blade()
 			if Input.is_action_just_pressed("ability_2") and _suffocating_fog_cd_left <= 0.01:
 				cast_suffocating_fog()
 			if Input.is_action_just_pressed("ability_3") and _venom_overdrive_cd_left <= 0.01:
@@ -2138,85 +2136,74 @@ func _process_smoke_hover(delta: float, wish_dir: Vector3) -> void:
 	velocity.x = horiz_vel.x
 	velocity.z = horiz_vel.z
 
-func start_phantom_slice() -> void:
-	if hero_id != 2 or not is_smoke_mode or is_phantom_slicing or _phantom_slice_cd_left > 0.01:
+func cast_smoke_blade() -> void:
+	if hero_id != 2 or not is_smoke_mode or _phantom_slice_cd_left > 0.01:
 		return
 	_phantom_slice_cd_left = phantom_slice_cd
-	is_phantom_slicing = true
-	_phantom_left = 0.24
-	_phantom_hit_ids.clear()
-	reloading = false
-	var fwd: Vector3 = -global_transform.basis.z
-	fwd.y = 0.0
-	_phantom_dir = fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD
-	# Temporarily disable Enemy layer 4 collision & Player layer 2 so Healer passes smoothly through enemies
-	collision_layer = 0
-	collision_mask = 1
-	_fov_pulse = maxf(_fov_pulse, 6.0)
-	_trigger_callout("PHANTOM SLICE!")
-	VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), Color(0.45, 0.92, 0.56), 0.3, 2.2, 0.22)
-
-func _process_phantom_slice(_delta: float) -> void:
-	_phantom_left -= _delta
-	var slice_spd: float = phantom_slice_distance / 0.24
-	velocity.x = _phantom_dir.x * slice_spd
-	velocity.z = _phantom_dir.z * slice_spd
-	velocity.y = 0.0
-
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
-	var shape_q: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
-	var sph: SphereShape3D = SphereShape3D.new()
-	sph.radius = 1.65
-	shape_q.shape = sph
-	shape_q.collision_mask = 4
-	shape_q.transform = Transform3D(Basis.IDENTITY, global_position + Vector3(0.0, 1.0, 0.0))
-	shape_q.exclude = [get_rid()]
-	for res: Dictionary in space.intersect_shape(shape_q, 16):
-		var col: Object = res.get("collider")
-		if col == null or not (col is Node3D) or not col.has_method("take_damage"):
-			continue
-		var iid: int = col.get_instance_id()
-		if _phantom_hit_ids.has(iid):
-			continue
-		_phantom_hit_ids[iid] = true
-		var enemy_node: Node3D = col as Node3D
-		if _is_server_or_solo():
-			_apply_phantom_slice_enemy_hit(enemy_node, get_multiplayer_authority())
-		elif multiplayer.has_multiplayer_peer():
-			_server_phantom_slice_hit_rpc.rpc_id(1, enemy_node.get_path())
+	var cam_from: Vector3 = camera.global_position
+	var cam_dir: Vector3 = -camera.global_transform.basis.z
+	var cam_q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(cam_from, cam_from + cam_dir * 85.0)
+	cam_q.collision_mask = 1 | 4
+	cam_q.exclude = [get_rid()]
+	var cam_hit: Dictionary = space.intersect_ray(cam_q)
+	var aim_pt: Vector3 = (cam_hit["position"] as Vector3) if not cam_hit.is_empty() else (cam_from + cam_dir * 40.0)
 
-func _post_phantom_slice_physics_step() -> void:
-	if _phantom_left <= 0.0:
-		_end_phantom_slice()
+	var origin: Vector3 = global_position + Vector3(0.0, 1.05, 0.0)
+	var dir: Vector3 = (aim_pt - origin).normalized()
+	if dir.length_squared() < 0.001:
+		dir = -global_transform.basis.z
+		dir.y = 0.0
+		dir = dir.normalized()
+	var spawn_pos: Vector3 = origin + dir * 0.85
 
-func _end_phantom_slice() -> void:
-	is_phantom_slicing = false
-	_phantom_left = 0.0
-	collision_layer = 2
-	collision_mask = 5
-	velocity.x *= 0.35
-	velocity.z *= 0.35
+	_fov_pulse = maxf(_fov_pulse, 5.0)
+	_shake_amt = maxf(_shake_amt, 0.18)
+	_trigger_callout("SMOKE BLADE!")
+	VfxManager.spawn_burst(get_parent(), spawn_pos, Color(0.42, 0.96, 0.62), 0.30, 1.8, 0.20)
 
-func _apply_phantom_slice_enemy_hit(enemy: Node3D, attacker_peer: int) -> void:
-	if enemy == null or not is_instance_valid(enemy):
-		return
-	var hit_pos: Vector3 = enemy.global_position + Vector3(0.0, 1.1, 0.0)
-	if enemy.has_method("take_damage"):
-		enemy.call("take_damage", phantom_slice_dmg, Vector3.ZERO, false, 0.0, hit_pos, attacker_peer)
-	if enemy.has_method("apply_poison_dot"):
-		enemy.call("apply_poison_dot", phantom_slice_dot_dps, phantom_slice_dot_dur, attacker_peer)
-	notify_damage_dealt()
+	var my_peer: int = get_multiplayer_authority()
+	if not multiplayer.has_multiplayer_peer():
+		_spawn_smoke_blade(spawn_pos, dir, my_peer, true)
+	else:
+		if not multiplayer.is_server():
+			_spawn_smoke_blade(spawn_pos, dir, my_peer, false)
+		_server_cast_smoke_blade_rpc.rpc_id(1, spawn_pos, dir)
+
+func _spawn_smoke_blade(spawn_pos: Vector3, dir: Vector3, owner_peer: int, apply_dmg: bool) -> SmokeBlade:
+	var blade: SmokeBlade = SmokeBlade.new()
+	blade.setup(
+		spawn_pos,
+		dir,
+		phantom_blade_speed,
+		phantom_blade_range,
+		phantom_blade_width,
+		phantom_slice_dmg,
+		phantom_slice_dot_dps,
+		phantom_slice_dot_dur,
+		self,
+		owner_peer,
+		apply_dmg
+	)
+	get_parent().add_child(blade)
+	return blade
 
 @rpc("any_peer", "call_local", "reliable")
-func _server_phantom_slice_hit_rpc(enemy_path: NodePath) -> void:
+func _server_cast_smoke_blade_rpc(spawn_pos: Vector3, dir: Vector3) -> void:
 	if not _is_server_or_solo():
 		return
 	var sender_id: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 1
 	if sender_id == 0:
 		sender_id = get_multiplayer_authority()
-	var enemy: Node3D = get_node_or_null(enemy_path) as Node3D
-	if enemy != null:
-		_apply_phantom_slice_enemy_hit(enemy, sender_id)
+	_spawn_smoke_blade(spawn_pos, dir, sender_id, true)
+	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
+		_client_remote_smoke_blade_rpc.rpc(spawn_pos, dir, sender_id)
+
+@rpc("authority", "call_remote", "unreliable")
+func _client_remote_smoke_blade_rpc(spawn_pos: Vector3, dir: Vector3, shooter_id: int) -> void:
+	if multiplayer.get_unique_id() == shooter_id or multiplayer.is_server():
+		return
+	_spawn_smoke_blade(spawn_pos, dir, shooter_id, false)
 
 func cast_suffocating_fog() -> void:
 	if hero_id != 2 or not is_smoke_mode or _suffocating_fog_cd_left > 0.01:
@@ -2426,7 +2413,7 @@ func _update_hud() -> void:
 	elif hero_id == 2:
 		ab3_label.visible = true
 		if is_smoke_mode:
-			ab1_label.text = "[Q] SLICE: %s" % ("ACTIVE" if is_phantom_slicing else ("RDY" if _phantom_slice_cd_left <= 0.01 else "%.1fs" % _phantom_slice_cd_left))
+			ab1_label.text = "[Q] BLADE: %s" % ("RDY" if _phantom_slice_cd_left <= 0.01 else "%.1fs" % _phantom_slice_cd_left)
 			ab1_label.modulate = Color(0.74, 0.45, 1.0) if _phantom_slice_cd_left <= 0.01 else Color(0.75, 0.78, 0.84)
 			ab2_label.text = "[F] FOG: %s" % ("RDY" if _suffocating_fog_cd_left <= 0.01 else "%.1fs" % _suffocating_fog_cd_left)
 			ab2_label.modulate = Color(0.74, 0.45, 1.0) if _suffocating_fog_cd_left <= 0.01 else Color(0.75, 0.78, 0.84)
