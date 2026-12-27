@@ -1,0 +1,13 @@
+# Godot 4 auto-generated import & build caches
+.godot/
+build/
+export_credentials.cfg
+
+# Meshy local download collection staging
+Meshy/2_DOWNLOAD_READY_MODELS/models/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

@@ -1,0 +1,49 @@
+name: Build Native Godot 4 Windows .exe
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  export-windows:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.3-stable & Windows Export Templates
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq unzip curl zip
+          curl -sL --fail "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /usr/local/bin
+          mv /usr/local/bin/Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          chmod +x /usr/local/bin/godot
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          curl -sL --fail "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/templates_unpack
+          mv /tmp/templates_unpack/templates/* ~/.local/share/godot/export_templates/4.3.stable/
+          rm -rf /tmp/godot.zip /tmp/templates.tpz /tmp/templates_unpack
+
+      - name: Import resources & export native OutpostSurge.exe
+        run: |
+          mkdir -p build/windows
+          godot --headless --path . --import || true
+          godot --headless --path . --export-release "Windows Desktop" build/windows/OutpostSurge.exe
+          ls -lh build/windows/
+          cd build/windows && zip -r ../../Outpost-Surge-Godot-Windows-x64.zip .
+
+      - name: Publish Windows .exe Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          name: Outpost Surge Godot v0.1.${{ github.run_number }} (Windows)
+          generate_release_notes: true
+          files: |
+            build/windows/OutpostSurge.exe
+            Outpost-Surge-Godot-Windows-x64.zip
