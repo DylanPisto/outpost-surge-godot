@@ -395,6 +395,9 @@ var _anim_launch_speed: float = 8.8
 var _anim_prev_vy: float = 0.0
 var _anim_air_frac: float = 0.25
 var _anim_backpedaling: bool = false
+var _anim_strafe_mode: int = 0 # 0=fwd, 1=strafe_L, 2=strafe_R, 3=run_back
+var _cached_local_vel: Vector3 = Vector3.ZERO
+var _anim_rig: DeadlockAnimRig = DeadlockAnimRig.new()
 var _float_phase: float = 0.0
 var _prev_visual_pos: Vector3 = Vector3.ZERO
 var _has_prev_visual_pos: bool = false
@@ -626,12 +629,13 @@ func _rebuild_hero_model() -> void:
 				if _anim_player != null:
 					_anim_player.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
 					_sanitize_hero_animations(_anim_player)
-					for loop_clip: String in ["idle", "walk", "run", "slide", "crouch", "crouch_walk", "fly", "heavy_block"]:
+					for loop_clip: String in ["idle", "walk", "run", "strafe_L", "strafe_R", "run_back", "aim_ready", "slide", "crouch", "crouch_walk", "fly", "heavy_block", "charge", "tempest"]:
 						if _anim_player.has_animation(loop_clip):
 							var anim_res: Animation = _anim_player.get_animation(loop_clip)
 							if anim_res != null:
 								anim_res.loop_mode = Animation.LOOP_LINEAR
 					_cache_block_upper_body_pose()
+				_anim_rig.bind(_skeleton, _anim_player, hero_id)
 				return
 
 	var mi: MeshInstance3D = MeshInstance3D.new()
@@ -915,6 +919,7 @@ func _update_visual_rig(delta: float) -> void:
 
 	var basis_inv: Basis = global_transform.basis.inverse()
 	var local_v: Vector3 = basis_inv * horiz_world_vel
+	_cached_local_vel = local_v
 	var fwd_spd: float = -local_v.z
 	var right_spd: float = local_v.x
 	var horiz_spd: float = horiz_world_vel.length()
@@ -929,29 +934,60 @@ func _update_visual_rig(delta: float) -> void:
 	var bank_max: float = float(hero.get("bank_roll_max", 0.08))
 	var bob_amp: float = float(hero.get("float_bob_amp", 0.0))
 	var bob_freq: float = float(hero.get("float_bob_freq", 0.0))
+	var has_dir_clips: bool = _anim_player != null and _anim_player.has_animation("strafe_L") and _anim_player.has_animation("strafe_R") and _anim_player.has_animation("run_back")
 
 	if hero_id == 1 and is_bullet_tempest:
 		_anim_backpedaling = false
+		_anim_strafe_mode = 0
+		_anim_rig.compute_idle_hip_lag(rotation.y, delta, false, true)
 		_tempest_spin_angle = wrapf(_tempest_spin_angle + delta * TAU * 3.2, -PI, PI)
 		visual_root.rotation.y = _tempest_spin_angle
 	else:
 		var target_yaw: float = 0.0
 		if state == State.SLIDING and horiz_spd > 0.5:
 			_anim_backpedaling = false
+			_anim_strafe_mode = 0
+			_anim_rig.compute_idle_hip_lag(rotation.y, delta, false, true)
+			# Deadlock slide: legs follow momentum vector while upper body counter-rotates to crosshair
 			target_yaw = atan2(-right_spd, fwd_spd)
+		elif is_bulldozer_charging or is_shield_slamming:
+			_anim_backpedaling = false
+			_anim_strafe_mode = 0
+			_anim_rig.compute_idle_hip_lag(rotation.y, delta, false, true)
+			target_yaw = 0.0
 		elif dir_spd > 0.28:
-			if dir_fwd < -0.38 * dir_spd:
-				_anim_backpedaling = true
-			elif dir_fwd > -0.12 * dir_spd:
-				_anim_backpedaling = false
-			var max_strafe_yaw: float = deg_to_rad(32.0) if is_blocking else deg_to_rad(74.0)
-			var max_back_yaw: float = deg_to_rad(28.0) if is_blocking else deg_to_rad(48.0)
-			if not _anim_backpedaling:
-				target_yaw = clampf(atan2(-dir_right, maxf(0.12, dir_fwd)), -max_strafe_yaw, max_strafe_yaw)
+			_anim_rig.compute_idle_hip_lag(rotation.y, delta, false, true)
+			if has_dir_clips:
+				# Deadlock directional locomotion: keep hips planted closer to camera and drive true strafe/backpedal clips
+				if dir_fwd < -0.45 * dir_spd and absf(dir_right) < absf(dir_fwd) * 1.15:
+					_anim_strafe_mode = 3
+					_anim_backpedaling = false
+					target_yaw = clampf(atan2(dir_right, maxf(0.15, -dir_fwd)), deg_to_rad(-22.0), deg_to_rad(22.0))
+				elif absf(dir_right) > 0.52 * dir_spd and absf(dir_right) >= absf(dir_fwd) * 0.95:
+					_anim_strafe_mode = 1 if dir_right < 0.0 else 2
+					_anim_backpedaling = false
+					target_yaw = clampf(-dir_right / maxf(dir_spd, 0.1) * deg_to_rad(18.0), deg_to_rad(-20.0), deg_to_rad(20.0))
+				else:
+					_anim_strafe_mode = 0
+					_anim_backpedaling = false
+					var max_fwd_yaw: float = deg_to_rad(24.0) if is_blocking else deg_to_rad(34.0)
+					target_yaw = clampf(atan2(-dir_right, maxf(0.15, dir_fwd)), -max_fwd_yaw, max_fwd_yaw)
 			else:
-				target_yaw = clampf(atan2(dir_right, maxf(0.12, -dir_fwd)), -max_back_yaw, max_back_yaw)
+				_anim_strafe_mode = 0
+				if dir_fwd < -0.38 * dir_spd:
+					_anim_backpedaling = true
+				elif dir_fwd > -0.12 * dir_spd:
+					_anim_backpedaling = false
+				var max_strafe_yaw: float = deg_to_rad(32.0) if is_blocking else deg_to_rad(64.0)
+				var max_back_yaw: float = deg_to_rad(28.0) if is_blocking else deg_to_rad(42.0)
+				if not _anim_backpedaling:
+					target_yaw = clampf(atan2(-dir_right, maxf(0.12, dir_fwd)), -max_strafe_yaw, max_strafe_yaw)
+				else:
+					target_yaw = clampf(atan2(dir_right, maxf(0.12, -dir_fwd)), -max_back_yaw, max_back_yaw)
 		else:
 			_anim_backpedaling = false
+			_anim_strafe_mode = 0
+			target_yaw = _anim_rig.compute_idle_hip_lag(rotation.y, delta, true, is_blocking or parry_window_left > 0.0)
 
 		var yaw_alpha: float = 1.0 - exp(-turn_rate * delta)
 		visual_root.rotation.y = lerp_angle(visual_root.rotation.y, target_yaw, yaw_alpha)
@@ -966,18 +1002,21 @@ func _update_visual_rig(delta: float) -> void:
 		target_pitch = 0.45
 	elif state == State.MANTLING:
 		target_pitch = -0.22
-	elif is_bulldozer_charging or is_phantom_slicing:
-		target_pitch = 0.20
+	elif is_bulldozer_charging:
+		# Abrams shoulder-charge forward bull lean
+		target_pitch = 0.26
+	elif is_phantom_slicing:
+		target_pitch = 0.22
 	elif state == State.SLIDING:
 		target_pitch = 0.08
 	elif hero_id == 2 and is_smoke_mode:
 		target_pitch = maxf(target_pitch, 0.10)
 
-	var target_roll: float = clampf(-eff_right / ref_run, -1.2, 1.2) * bank_max + clampf(_smoothed_mouse_turn * 0.045, -0.055, 0.055)
+	var target_roll: float = clampf(-eff_right / ref_run, -1.2, 1.2) * bank_max + clampf(_smoothed_mouse_turn * 0.045, -0.055, 0.055) + _anim_rig.get_wall_kick_roll()
 	if state == State.SLIDING:
-		target_roll *= 1.25
+		target_roll *= 1.35
 
-	var tilt_alpha: float = 1.0 - exp(-14.0 * delta)
+	var tilt_alpha: float = 1.0 - exp(-15.0 * delta)
 	visual_root.scale.y = lerpf(visual_root.scale.y, target_scale_y, tilt_alpha)
 	visual_root.rotation.x = lerpf(visual_root.rotation.x, target_pitch, tilt_alpha)
 	visual_root.rotation.z = lerpf(visual_root.rotation.z, target_roll, tilt_alpha)
@@ -995,34 +1034,30 @@ func _update_visual_rig(delta: float) -> void:
 	visual_root.position.y = lerpf(visual_root.position.y, float_y - _visual_land_offset, 1.0 - exp(-14.0 * delta))
 
 func _update_hero_animation(delta: float) -> void:
-	_restore_pre_aim_poses()
+	_anim_rig.restore_pre_overlay()
 	if _anim_player != null and is_instance_valid(_anim_player):
 		_step_hero_animation_clip(delta)
-	_capture_pre_aim_poses()
-	_apply_upper_body_mouse_aim(delta)
-
-func _restore_pre_aim_poses() -> void:
-	if _skeleton == null or not is_instance_valid(_skeleton):
-		return
-	for i: int in range(_pre_aim_bones.size()):
-		var b_idx: int = _pre_aim_bones[i]
-		if b_idx >= 0:
-			_skeleton.set_bone_pose_rotation(b_idx, _pre_aim_rots[i])
-
-func _capture_pre_aim_poses() -> void:
-	_pre_aim_bones.clear()
-	_pre_aim_rots.clear()
-	if _skeleton == null or not is_instance_valid(_skeleton):
-		return
-	var tracked: Array[int] = [_bone_spine_01, _bone_spine_02, _bone_neck, _bone_head]
-	for b_idx: int in tracked:
-		if b_idx >= 0 and not (b_idx in _pre_aim_bones):
-			_pre_aim_bones.append(b_idx)
-			_pre_aim_rots.append(_skeleton.get_bone_pose_rotation(b_idx))
-	for b_idx2: int in _block_overlay_bones:
-		if b_idx2 >= 0 and not (b_idx2 in _pre_aim_bones):
-			_pre_aim_bones.append(b_idx2)
-			_pre_aim_rots.append(_skeleton.get_bone_pose_rotation(b_idx2))
+	_anim_rig.capture_base_poses()
+	var raw_pitch: float = _head_pitch if is_multiplayer_authority() else head.rotation.x
+	var flags: int = roundi(hero_motion_sample.z)
+	_anim_rig.apply_overlays(
+		delta,
+		global_transform.basis,
+		visual_root.rotation.y,
+		raw_pitch,
+		_smoothed_mouse_turn,
+		_cached_local_vel,
+		hero_motion_sample.y,
+		_active_anim,
+		state == State.SLIDING,
+		state == State.MANTLING,
+		(flags & ANIM_DASHING) != 0,
+		is_blocking,
+		parry_window_left > 0.0,
+		is_bulldozer_charging,
+		is_shield_slamming,
+		is_bullet_tempest
+	)
 
 func _step_hero_animation_clip(delta: float) -> void:
 	var flags: int = roundi(hero_motion_sample.z)
@@ -1032,6 +1067,29 @@ func _step_hero_animation_clip(delta: float) -> void:
 	var move_intent: bool = (flags & ANIM_MOVE_INPUT) != 0
 	var vertical_speed: float = hero_motion_sample.y
 	_anim_ground_speed = lerpf(_anim_ground_speed, hero_motion_sample.x, 1.0 - exp(-18.0 * delta))
+
+	# Hero signature full-body action clips (Abrams Shoulder Charge / Seismic Slam)
+	if hero_id == 0 and is_bulldozer_charging and _anim_player.has_animation("charge"):
+		if _active_anim != "charge" or not _anim_player.is_playing():
+			_active_anim = "charge"
+			_anim_player.speed_scale = 1.25
+			_anim_player.play("charge", 0.05)
+			_anim_player.advance(delta)
+		else:
+			_anim_player.advance(delta)
+		_anim_prev_vy = vertical_speed
+		return
+
+	if hero_id == 0 and is_shield_slamming and _anim_player.has_animation("slam"):
+		if _active_anim != "slam":
+			_active_anim = "slam"
+			_anim_player.speed_scale = 1.0
+			_anim_player.play("slam", 0.05)
+			_anim_player.advance(0.0)
+		else:
+			_anim_player.advance(delta)
+		_anim_prev_vy = vertical_speed
+		return
 
 	if (flags & ANIM_DASHING) != 0 and state == State.NORMAL and _anim_player.has_animation("dash"):
 		var phase: int = flags & ANIM_DASH_PHASE
@@ -1056,7 +1114,7 @@ func _step_hero_animation_clip(delta: float) -> void:
 		if _active_anim != "fly" or not _anim_player.is_playing():
 			_active_anim = "fly"
 			_anim_player.speed_scale = fly_rate
-			_anim_player.play("fly", 0.18)
+			_anim_player.play("fly", 0.16)
 			_anim_player.advance(delta)
 		else:
 			_anim_player.speed_scale = lerpf(_anim_player.speed_scale, fly_rate, 1.0 - exp(-10.0 * delta))
@@ -1075,10 +1133,10 @@ func _step_hero_animation_clip(delta: float) -> void:
 		if _active_anim != "jump_air":
 			_anim_air_frac = target_frac
 			_anim_player.speed_scale = 1.0
-			_anim_player.play("jump", 0.09, 0.0)
+			_anim_player.play("jump", 0.07, 0.0)
 			_active_anim = "jump_air"
 		else:
-			_anim_air_frac = lerpf(_anim_air_frac, target_frac, 1.0 - exp(-14.0 * delta))
+			_anim_air_frac = lerpf(_anim_air_frac, target_frac, 1.0 - exp(-16.0 * delta))
 		_anim_player.seek(_anim_air_frac * _anim_player.get_animation("jump").length, true)
 		_anim_player.advance(0.0)
 		_anim_prev_vy = vertical_speed
@@ -1089,7 +1147,7 @@ func _step_hero_animation_clip(delta: float) -> void:
 	var allow_land_clip: bool = hero_id != 2 and not move_intent and _anim_ground_speed <= 0.45 and state == State.NORMAL and not crouch_held and not is_blocking
 	if grounded and _active_anim == "jump_air" and allow_land_clip and _anim_player.has_animation("jump"):
 		_anim_player.speed_scale = 1.0
-		_anim_player.play("jump", 0.06, 1.0)
+		_anim_player.play("jump", 0.05, 1.0)
 		var contact: float = JUMP_MARKS[clampi(hero_id, 0, JUMP_MARKS.size() - 1)].z
 		_anim_player.seek(contact * _anim_player.get_animation("jump").length, true)
 		_anim_player.advance(0.0)
@@ -1104,18 +1162,28 @@ func _step_hero_animation_clip(delta: float) -> void:
 	var hero_speed: float = float(hero.get("speed_mult", 1.0))
 	var run_ref: float = maxf(run_speed * hero_speed, 0.01)
 	var hero_run_rate: float = float(hero.get("run_cycle_rate", BASE_RUN_CYCLE_RATE))
-	var moving: bool = move_intent or _anim_ground_speed > (0.22 if _active_anim == "run" else 0.34)
+	var was_loco: bool = _active_anim in ["run", "strafe_L", "strafe_R", "run_back"]
+	var moving: bool = move_intent or _anim_ground_speed > (0.22 if was_loco else 0.34)
 
 	# Standard grounded locomotion is ALWAYS running whenever moving (never walk or crouch_walk).
 	if state == State.SLIDING and _anim_player.has_animation("slide"):
 		desired = "slide"
-		pace = clampf(_anim_ground_speed / 11.0, 0.75, 1.35)
+		pace = clampf(_anim_ground_speed / 11.0, 0.78, 1.35)
 	elif moving:
-		if _anim_player.has_animation("run"):
+		var intent_floor: float = (0.48 if is_blocking else 0.72) * run_ref if move_intent else 0.0
+		var eff_spd: float = maxf(_anim_ground_speed, intent_floor)
+		var raw_pace: float = clampf(hero_run_rate * eff_spd / run_ref, 0.70, 1.50)
+		if _anim_strafe_mode == 3 and _anim_player.has_animation("run_back"):
+			desired = "run_back"
+			pace = raw_pace
+		elif _anim_strafe_mode == 1 and _anim_player.has_animation("strafe_L"):
+			desired = "strafe_L"
+			pace = raw_pace
+		elif _anim_strafe_mode == 2 and _anim_player.has_animation("strafe_R"):
+			desired = "strafe_R"
+			pace = raw_pace
+		elif _anim_player.has_animation("run"):
 			desired = "run"
-			var intent_floor: float = (0.48 if is_blocking else 0.72) * run_ref if move_intent else 0.0
-			var eff_spd: float = maxf(_anim_ground_speed, intent_floor)
-			var raw_pace: float = clampf(hero_run_rate * eff_spd / run_ref, 0.64, 1.52)
 			pace = -raw_pace if _anim_backpedaling else raw_pace
 		elif _anim_player.has_animation("walk"):
 			desired = "walk"
@@ -1141,77 +1209,27 @@ func _step_hero_animation_clip(delta: float) -> void:
 			return
 
 	if _active_anim != desired or not _anim_player.is_playing():
-		var leaving_dash: bool = _active_anim == "dash"
+		var leaving_dash: bool = _active_anim == "dash" or _active_anim == "charge" or _active_anim == "slam"
 		_active_anim = desired
 		_anim_player.speed_scale = pace
-		var blend_time: float = 0.14
+		var blend_time: float = 0.12
 		if leaving_dash:
-			blend_time = 0.06
+			blend_time = 0.05
 		elif desired == "slide":
-			blend_time = 0.07 if hero_id == 1 else (0.09 if hero_id == 2 else 0.11)
-		elif desired == "run":
-			blend_time = 0.10
+			blend_time = 0.055 if hero_id == 1 else (0.075 if hero_id == 2 else 0.095)
+		elif desired in ["run", "strafe_L", "strafe_R", "run_back"]:
+			blend_time = 0.085
 		elif desired == "heavy_block":
-			blend_time = 0.10
+			blend_time = 0.08
 		elif desired == "crouch":
-			blend_time = 0.14
+			blend_time = 0.12
 		elif desired == "idle":
-			blend_time = 0.18
+			blend_time = 0.16
 		_anim_player.play(desired, blend_time, 1.0, pace < 0.0)
 		_anim_player.advance(delta)
 	else:
-		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, pace, 1.0 - exp(-14.0 * delta))
+		_anim_player.speed_scale = lerpf(_anim_player.speed_scale, pace, 1.0 - exp(-15.0 * delta))
 		_anim_player.advance(delta)
-
-func _apply_upper_body_mouse_aim(delta: float) -> void:
-	if _skeleton == null or not is_instance_valid(_skeleton):
-		return
-
-	var target_block_blend: float = 1.0 if (hero_id == 0 and is_blocking and _active_anim == "run") else 0.0
-	_block_upper_blend = lerpf(_block_upper_blend, target_block_blend, 1.0 - exp(-16.0 * delta))
-	if _block_upper_blend > 0.01 and not _block_overlay_bones.is_empty():
-		for i: int in range(_block_overlay_bones.size()):
-			var b_idx: int = _block_overlay_bones[i]
-			var cur_q: Quaternion = _skeleton.get_bone_pose_rotation(b_idx)
-			_skeleton.set_bone_pose_rotation(b_idx, cur_q.slerp(_block_overlay_rots[i], _block_upper_blend).normalized())
-
-	var raw_pitch: float = _head_pitch if is_multiplayer_authority() else head.rotation.x
-	var pitch_scale: float = 0.55 if state == State.SLIDING else (0.35 if state == State.MANTLING else 1.0)
-	var yaw_counter_weight: float = 0.0 if state == State.MANTLING else (0.38 if state == State.SLIDING else (0.78 if _active_anim == "fly" else 0.90))
-
-	var target_aim_yaw: float = clampf(-visual_root.rotation.y * yaw_counter_weight + _smoothed_mouse_turn * 0.16, deg_to_rad(-70.0), deg_to_rad(70.0))
-	var target_aim_pitch: float = clampf(raw_pitch * pitch_scale, deg_to_rad(-54.0), deg_to_rad(54.0))
-
-	var aim_alpha: float = 1.0 - exp(-22.0 * delta)
-	_smoothed_aim_yaw = lerpf(_smoothed_aim_yaw, target_aim_yaw, aim_alpha)
-	_smoothed_aim_pitch = lerpf(_smoothed_aim_pitch, target_aim_pitch, aim_alpha)
-
-	var player_to_skel: Basis = (_skeleton.global_transform.basis.inverse() * global_transform.basis).orthonormalized()
-	var skel_up: Vector3 = (player_to_skel * Vector3.UP).normalized()
-	var skel_cam_right: Vector3 = (player_to_skel * Vector3.RIGHT).normalized()
-	var skel_cam_fwd: Vector3 = (player_to_skel * Vector3.FORWARD).normalized()
-
-	var r1: Basis = Basis(skel_cam_right, _smoothed_aim_pitch * 0.22) * Basis(skel_up, _smoothed_aim_yaw * 0.28)
-	_rotate_bone_in_skel_space(_bone_spine_01, r1)
-
-	var r2: Basis = Basis(skel_cam_right, _smoothed_aim_pitch * 0.33) * Basis(skel_up, _smoothed_aim_yaw * 0.38)
-	_rotate_bone_in_skel_space(_bone_spine_02, r2)
-
-	var r3: Basis = Basis(skel_cam_right, _smoothed_aim_pitch * 0.18) * Basis(skel_up, _smoothed_aim_yaw * 0.14)
-	_rotate_bone_in_skel_space(_bone_neck, r3)
-
-	var head_roll: float = clampf(-_smoothed_mouse_turn * 0.08, -0.10, 0.10)
-	var r4: Basis = Basis(skel_cam_fwd, head_roll) * Basis(skel_cam_right, _smoothed_aim_pitch * 0.27) * Basis(skel_up, _smoothed_aim_yaw * 0.20)
-	_rotate_bone_in_skel_space(_bone_head, r4)
-
-func _rotate_bone_in_skel_space(bone_idx: int, rot_skel: Basis) -> void:
-	if bone_idx < 0:
-		return
-	var cur_local: Basis = Basis(_skeleton.get_bone_pose_rotation(bone_idx)).orthonormalized()
-	var cur_global: Basis = _skeleton.get_bone_global_pose(bone_idx).basis.orthonormalized()
-	var delta_local: Basis = cur_global.inverse() * rot_skel * cur_global
-	var new_local: Basis = (cur_local * delta_local).orthonormalized()
-	_skeleton.set_bone_pose_rotation(bone_idx, new_local.get_rotation_quaternion().normalized())
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_multiplayer_authority():
@@ -2000,6 +2018,8 @@ func _perform_wall_jump(wish_dir: Vector3, raw_wall_normal: Vector3) -> void:
 	_wall_jump_lockout_left = wall_jump_same_wall_lockout
 	_fov_pulse = maxf(_fov_pulse, wall_jump_fov_pulse)
 	_shake_amt = maxf(_shake_amt, 0.06)
+	var wall_side: float = global_transform.basis.x.dot(wall_normal)
+	_anim_rig.trigger_wall_kick(-1.0 if wall_side > 0.0 else 1.0)
 
 func _try_start_mantle() -> bool:
 	if not Input.is_action_pressed("jump"):
@@ -2081,6 +2101,7 @@ func _perform_melee() -> void:
 	velocity.x = fwd.x * lunge_speed
 	velocity.z = fwd.z * lunge_speed
 	_fov_pulse = maxf(_fov_pulse, 3.5)
+	_anim_rig.trigger_melee()
 
 	var is_bash: bool = (hero_id == 0) and (is_blocking or _dash_timer > 0.0 or state == State.SLIDING)
 	var cd_mult: float = enraged_bash_cd_mult if (is_bash and is_enraged) else 1.0
@@ -2217,8 +2238,10 @@ func _fire_weapon() -> void:
 
 	if hero_id == 1:
 		# Dual crossbows: alternate muzzles, physical 55 m/s bolts (no hitscan)
-		var side: float = -1.0 if _left_crossbow_next else 1.0
+		var use_left: bool = _left_crossbow_next
+		var side: float = -1.0 if use_left else 1.0
 		_left_crossbow_next = not _left_crossbow_next
+		_anim_rig.trigger_recoil(use_left)
 		var dps_muzzle: Vector3 = global_position + Vector3(0.0, 0.72 if state == State.SLIDING else 1.25, 0.0) + right_flat * 0.30 * side
 		var dps_dir: Vector3 = (aim_pt - dps_muzzle).normalized()
 		var dps_spd: float = float(hero.get("proj_speed", 55.0))
@@ -2230,6 +2253,7 @@ func _fire_weapon() -> void:
 				_spawn_combat_projectile(dps_muzzle, dps_dir, dps_spd, float(hero["dmg"]), hero_col, dps_peer, false)
 			_server_fire_projectile_rpc.rpc_id(1, dps_muzzle, dps_dir, dps_spd, hero_id, false)
 	elif hero_id == 2:
+		_anim_rig.trigger_recoil(false)
 		var proj_spd: float = float(hero.get("proj_speed", 48.0)) * ((1.0 + venom_proj_speed_bonus) if venom_active else 1.0)
 		var p_col: Color = Color(0.58, 0.24, 0.94) if venom_active else hero_col
 		var my_peer: int = get_multiplayer_authority()
@@ -2240,6 +2264,7 @@ func _fire_weapon() -> void:
 				_spawn_combat_projectile(muzzle, dirs[0], proj_spd, float(hero["dmg"]), p_col, my_peer, venom_active)
 			_server_fire_projectile_rpc.rpc_id(1, muzzle, dirs[0], proj_spd, hero_id, venom_active)
 	else:
+		_anim_rig.trigger_recoil(false)
 		if multiplayer.has_multiplayer_peer():
 			_server_fire_weapon_rpc.rpc_id(1, muzzle, dirs, hero_id)
 		else:
@@ -2743,6 +2768,7 @@ func cast_vine_mend() -> void:
 	if hero_id != 2 or is_smoke_mode or _vine_mend_cd_left > 0.01:
 		return
 	_vine_mend_cd_left = vine_mend_cd
+	_anim_rig.trigger_cast()
 	var pt: Vector3 = _get_aim_ground_point(24.0, 5.0)
 	_trigger_callout("VINE MEND! (+%d%% MAX HP)" % roundi(vine_mend_heal_pct * 100.0))
 	if multiplayer.has_multiplayer_peer():
@@ -2775,6 +2801,7 @@ func cast_living_wall() -> void:
 	if hero_id != 2 or is_smoke_mode or _living_wall_cd_left > 0.01:
 		return
 	_living_wall_cd_left = living_wall_cd
+	_anim_rig.trigger_cast()
 	var pt: Vector3 = _get_aim_ground_point(14.0, 4.5)
 	var wall_yaw: float = rotation.y
 	_trigger_callout("LIVING WALL! (%d HP)" % roundi(living_wall_hp))
@@ -3094,6 +3121,7 @@ func cast_smoke_blade() -> void:
 	if hero_id != 2 or not is_smoke_mode or _phantom_slice_cd_left > 0.01:
 		return
 	_phantom_slice_cd_left = phantom_slice_cd
+	_anim_rig.trigger_cast()
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var cam_from: Vector3 = camera.global_position
 	var cam_dir: Vector3 = -camera.global_transform.basis.z
@@ -3163,6 +3191,7 @@ func cast_suffocating_fog() -> void:
 	if hero_id != 2 or not is_smoke_mode or _suffocating_fog_cd_left > 0.01:
 		return
 	_suffocating_fog_cd_left = suffocating_fog_cd
+	_anim_rig.trigger_cast()
 	var pt: Vector3 = _get_aim_ground_point(20.0, 4.0)
 	_trigger_callout("SUFFOCATING FOG! (BLIND + DoT)")
 	if multiplayer.has_multiplayer_peer():
