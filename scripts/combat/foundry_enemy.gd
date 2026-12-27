@@ -21,14 +21,18 @@ const BODY_RADIUS: Array[float] = [0.42, 0.40, 0.42, 0.80, 1.05]
 const MODEL_TARGET_SIZE: Array[float] = [1.9, 1.6, 1.9, 2.9, 4.2]
 
 ## clip names, timings and cooldowns for every attack (seconds). Impact times come from ANIMATION_MANIFEST.md.
+@export var bullet_fan_spread_deg: float = 13.0
+@export var archer_fan_count: int = 5
+@export var weaver_ring_count: int = 14
+
 const ATTACKS: Dictionary = {
-	"bolt": {"tele": "telegraph_bolt", "atk": "attack_bolt", "tele_t": 0.80, "impact": 0.05, "dur": 0.46, "cd": 2.6},
-	"lob": {"tele": "telegraph_lob", "atk": "attack_lob", "tele_t": 0.95, "impact": 0.10, "dur": 0.54, "cd": 7.0},
+	"bolt": {"tele": "telegraph_bolt", "atk": "attack_bolt", "tele_t": 1.30, "impact": 0.05, "dur": 0.46, "cd": 3.4},
+	"lob": {"tele": "telegraph_lob", "atk": "attack_lob", "tele_t": 1.40, "impact": 0.10, "dur": 0.54, "cd": 7.0},
 	"dive": {"tele": "telegraph_fuse", "atk": "attack_dive", "tele_t": 0.75, "impact": 0.50, "dur": 0.58, "cd": 99.0},
 	"cauterize": {"tele": "telegraph_slam", "atk": "attack_slam", "tele_t": 1.05, "impact": 0.09, "dur": 0.58, "cd": 7.5},
 	"quake": {"tele": "telegraph_slam", "atk": "attack_slam", "tele_t": 0.95, "impact": 0.08, "dur": 0.71, "cd": 8.0},
 	"backhand": {"tele": "telegraph_backhand", "atk": "attack_backhand", "tele_t": 0.60, "impact": 0.10, "dur": 0.50, "cd": 3.2},
-	"web": {"tele": "telegraph_web", "atk": "attack_web", "tele_t": 0.75, "impact": 0.08, "dur": 0.58, "cd": 6.0},
+	"web": {"tele": "telegraph_web", "atk": "attack_web", "tele_t": 1.40, "impact": 0.08, "dur": 0.58, "cd": 6.0},
 	"lunge": {"tele": "telegraph_lunge", "atk": "attack_lunge", "tele_t": 0.70, "impact": 0.10, "dur": 0.71, "cd": 5.0},
 	"flame": {"tele": "telegraph_flame", "atk": "attack_flame_sweep", "tele_t": 1.05, "impact": 0.20, "dur": 1.58, "cd": 12.0},
 }
@@ -833,7 +837,11 @@ func _aim_at_target() -> Vector3:
 func _do_impact() -> void:
 	match _attack:
 		"bolt":
-			_fire_orb(_muzzle(), _aim_at_target(), archer_bolt_speed, archer_bolt_damage, Color(1.0, 0.78, 0.28))
+			var abase: Vector3 = _aim_at_target()
+			var aspread: float = deg_to_rad(bullet_fan_spread_deg)
+			for ai: int in range(archer_fan_count):
+				var aoff: float = (float(ai) - float(archer_fan_count - 1) * 0.5) * aspread
+				_fire_orb(_muzzle(), abase.rotated(Vector3.UP, aoff), archer_bolt_speed, archer_bolt_damage, Color(1.0, 0.78, 0.28))
 		"lob":
 			if multiplayer.has_multiplayer_peer():
 				_spawn_slick_rpc.rpc(_locked_pos, lob_flight_time)
@@ -862,6 +870,14 @@ func _do_impact() -> void:
 			for i: int in range(count):
 				var off: float = (float(i) - float(count - 1) * 0.5) * spread
 				_fire_orb(_muzzle(), base.rotated(Vector3.UP, off), weaver_web_speed, weaver_web_damage, Color(0.82, 0.9, 1.0))
+			# Bullet-hell ring with a gap that rotates each cast.
+			var ring_n: int = weaver_ring_count + phase * 4
+			var gap: int = randi() % ring_n
+			for ri: int in range(ring_n):
+				if ri == gap or ri == (gap + 1) % ring_n:
+					continue
+				var ang: float = TAU * float(ri) / float(ring_n)
+				_fire_orb(_muzzle(), Vector3.FORWARD.rotated(Vector3.UP, ang), weaver_web_speed * 0.7, weaver_web_damage * 0.8, Color(0.7, 0.8, 1.0))
 
 func _emit_blast(pos: Vector3, radius: float, col: Color) -> void:
 	if multiplayer.has_multiplayer_peer():
