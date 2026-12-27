@@ -20,6 +20,7 @@ enum State { NORMAL, SLIDING, MANTLING }
 @export var double_jump_velocity: float = 8.2
 @export var coyote_time: float = 0.12
 @export var jump_buffer_time: float = 0.12
+@export var max_step_height: float = 0.58
 @export var mouse_sensitivity: float = 0.0022
 
 @export_group("3-Bar Stamina (Deadlock)")
@@ -140,6 +141,7 @@ var _last_wall_normal: Vector3 = Vector3.ZERO
 var _double_jump_used: bool = false
 var _was_on_floor: bool = false
 var _land_dip: float = 0.0
+var _step_visual_offset: float = 0.0
 
 var melee_cd_left: float = 0.0
 var parry_window_left: float = 0.0
@@ -417,13 +419,73 @@ func _physics_process(delta: float) -> void:
 		State.SLIDING:
 			_process_sliding_state(delta, wish_dir, input_active)
 
+	var was_grounded: bool = is_on_floor() or _coyote_timer > 0.0
+	var pre_pos: Vector3 = global_position
+	var pre_vel: Vector3 = velocity
 	move_and_slide()
+	_try_step_up(pre_pos, pre_vel, was_grounded, delta)
+
 	if not is_on_floor() and is_on_wall_only():
 		_wall_coyote_timer = wall_coyote_time
 		_last_wall_normal = get_wall_normal()
 
 	_update_camera_feel(delta)
 	_update_hud()
+
+func _try_step_up(pre_pos: Vector3, pre_vel: Vector3, was_grounded: bool, delta: float) -> void:
+	if state == State.MANTLING or max_step_height <= 0.01:
+		return
+	if not was_grounded and pre_vel.y > 3.5:
+		return
+	var pre_horiz: Vector3 = Vector3(pre_vel.x, 0.0, pre_vel.z)
+	if pre_horiz.length_squared() < 0.04:
+		return
+
+	var expected_h: Vector3 = pre_horiz * delta
+	var actual_h: Vector3 = Vector3(global_position.x - pre_pos.x, 0.0, global_position.z - pre_pos.z)
+	var actual_len: float = actual_h.length()
+	if not is_on_wall() and actual_len >= expected_h.length() * 0.72:
+		return
+
+	var up_xf: Transform3D = Transform3D(global_transform.basis, pre_pos)
+	var col_up: KinematicCollision3D = KinematicCollision3D.new()
+	var up_dist: float = max_step_height
+	if test_move(up_xf, Vector3(0.0, max_step_height, 0.0), col_up):
+		up_dist = col_up.get_travel().y
+	if up_dist < 0.08:
+		return
+
+	var lifted_pos: Vector3 = pre_pos + Vector3(0.0, up_dist, 0.0)
+	var lifted_xf: Transform3D = Transform3D(global_transform.basis, lifted_pos)
+	var probe_dist: float = maxf(expected_h.length(), 0.16)
+	var step_move: Vector3 = pre_horiz.normalized() * probe_dist
+	var col_fwd: KinematicCollision3D = KinematicCollision3D.new()
+	var fwd_travel: Vector3 = step_move
+	if test_move(lifted_xf, step_move, col_fwd):
+		fwd_travel = col_fwd.get_travel()
+	fwd_travel.y = 0.0
+	if fwd_travel.length() <= actual_len + 0.015:
+		return
+
+	var fwd_pos: Vector3 = lifted_pos + fwd_travel
+	var fwd_xf: Transform3D = Transform3D(global_transform.basis, fwd_pos)
+	var col_down: KinematicCollision3D = KinematicCollision3D.new()
+	if not test_move(fwd_xf, Vector3(0.0, -(up_dist + 0.08), 0.0), col_down):
+		return
+	if col_down.get_normal().y < cos(floor_max_angle):
+		return
+
+	var landed: Vector3 = fwd_pos + col_down.get_travel()
+	var climbed_h: float = landed.y - pre_pos.y
+	if climbed_h <= 0.005 or climbed_h > max_step_height + 0.04:
+		return
+
+	var prev_y: float = global_position.y
+	global_position = landed
+	velocity.x = pre_vel.x
+	velocity.z = pre_vel.z
+	velocity.y = maxf(0.0, pre_vel.y)
+	_step_visual_offset = clampf(_step_visual_offset - (landed.y - prev_y), -max_step_height, max_step_height)
 
 func consume_stamina(cost: float) -> bool:
 	if stamina_bars < cost:
@@ -908,9 +970,10 @@ func _update_camera_feel(delta: float) -> void:
 	_fov_pulse = maxf(0.0, _fov_pulse - delta * 16.0)
 	_shake_amt = maxf(0.0, _shake_amt - delta * 1.4)
 	_land_dip = lerpf(_land_dip, 0.0, minf(1.0, delta * 14.0))
+	_step_visual_offset = lerpf(_step_visual_offset, 0.0, minf(1.0, delta * 18.0))
 
 	var base_head_y: float = 0.92 if state == State.SLIDING else 1.60
-	var target_head_y: float = base_head_y + _mantle_vault_dip - _land_dip
+	var target_head_y: float = base_head_y + _mantle_vault_dip - _land_dip + _step_visual_offset
 	head.position.y = lerpf(head.position.y, target_head_y, minf(1.0, delta * 16.0))
 	head.rotation.x = _head_pitch + _recoil_pitch
 
