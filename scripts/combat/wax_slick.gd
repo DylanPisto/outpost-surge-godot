@@ -65,4 +65,5 @@ func _physics_process(delta: float) -> void:
 			continue
 		var rel: Vector3 = p3.global_position - global_position
 		if Vector2(rel.x, rel.z).length() <= radius and rel.y < 0.9:
-			p3.call("receive_hit", tick_damage, owner_node, global_position, true)
+			var src: Node3D = owner_node if is_instance_valid(owner_node) else null
+			p3.call("receive_hit", tick_damage, src, global_position, true)

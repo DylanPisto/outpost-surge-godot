@@ -48,6 +48,7 @@ func _ready() -> void:
 	add_to_group("enemy")
 	collision_layer = 4
 	collision_mask = 1 | 2 | 4 | 8
+	platform_floor_layers = 1
 	_origin_pos = position
 	health = max_health
 	_build_capsule()

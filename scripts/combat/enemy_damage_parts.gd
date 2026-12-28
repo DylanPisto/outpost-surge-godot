@@ -1053,7 +1053,7 @@ static func get_profile_for_kind(p_kind: int) -> Array[Dictionary]:
 					Color(0.34, 0.28, 0.22), Color(0.76, 0.70, 0.52), Color(0.88, 0.96, 0.18), Color(0.32, 1.0, 0.44),
 					0.28, 0.68, 0.22, 0.76, 1.18, 2.55),
 				_part_spec("boar_dorsal_ridge", "DORSAL RIDGE", "FILAMENT SPINE!",
-					Vector3(0.0, 0.88, 0.08), Vector3(14.0, 0.0, 0.0), Vector3(0.84, 0.26, 0.92),
+					Vector3(0.0, 0.88, 0.28), Vector3(14.0, 0.0, 0.0), Vector3(0.84, 0.26, 0.92),
 					"bark_plate", "filament_core",
 					Color(0.28, 0.22, 0.18), Color(0.30, 0.56, 0.26), Color(0.28, 1.0, 0.46), Color(0.88, 1.0, 0.40),
 					0.14, 0.80, 0.20, 0.48, 1.10, 2.35),

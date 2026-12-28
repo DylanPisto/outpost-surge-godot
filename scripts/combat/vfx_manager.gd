@@ -24,7 +24,7 @@ static func spawn_burst(parent: Node, pos: Vector3, color: Color, r0: float = 0.
 	mi.scale = Vector3.ONE * r0
 	parent.add_child(mi)
 
-	var tw: Tween = parent.create_tween()
+	var tw: Tween = mi.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(mi, "scale", Vector3.ONE * r1, life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	tw.tween_property(mat, "albedo_color:a", 0.0, life)
@@ -56,7 +56,7 @@ static func spawn_tracer(parent: Node, from_pos: Vector3, to_pos: Vector3, color
 	var up_vec: Vector3 = Vector3.UP if absf(diff.normalized().y) < 0.98 else Vector3.FORWARD
 	mi.look_at(to_pos, up_vec)
 
-	var tw: Tween = parent.create_tween()
+	var tw: Tween = mi.create_tween()
 	tw.tween_property(mat, "albedo_color:a", 0.0, life)
 	tw.tween_callback(mi.queue_free)
 
@@ -89,7 +89,7 @@ static func spawn_popup(parent: Node, pos: Vector3, text: String, color: Color) 
 	lbl.position = pos
 	parent.add_child(lbl)
 
-	var tw: Tween = parent.create_tween()
+	var tw: Tween = lbl.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(lbl, "position:y", pos.y + 1.15, 0.72).set_ease(Tween.EASE_OUT)
 	tw.tween_property(lbl, "modulate:a", 0.0, 0.72).set_delay(0.20)
@@ -139,7 +139,7 @@ static func spawn_dart_tracer(parent: Node, from_pos: Vector3, to_pos: Vector3, 
 	parent.add_child(halo)
 	halo.look_at(to_pos, up_vec)
 
-	var tw: Tween = parent.create_tween()
+	var tw: Tween = core.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(cmat, "albedo_color:a", 0.0, life)
 	tw.tween_property(hmat, "albedo_color:a", 0.0, life * 1.15)
@@ -187,7 +187,7 @@ static func spawn_air_dash_fx(parent: Node, pos: Vector3, dash_dir: Vector3, col
 	ring.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 	ring.scale = Vector3.ONE * 0.55
 
-	var tw: Tween = parent.create_tween()
+	var tw: Tween = ring.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(ring, "scale", Vector3.ONE * 2.15, 0.22).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	tw.tween_property(ring, "position", pos - d * 1.15, 0.22)
@@ -229,7 +229,7 @@ static func spawn_purple_gas_puff(parent: Node, pos: Vector3, drift_vel: Vector3
 	mi.scale = Vector3.ONE * r0
 	parent.add_child(mi)
 
-	var tw: Tween = parent.create_tween()
+	var tw: Tween = mi.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(mi, "position", pos + drift_vel * life, life).set_ease(Tween.EASE_OUT)
 	tw.tween_property(mi, "scale", Vector3.ONE * r1, life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
@@ -267,7 +267,7 @@ static func spawn_shotgun_blast_fx(parent: Node, pos: Vector3, dir: Vector3, col
 	ring.rotate_object_local(Vector3.RIGHT, PI * 0.5)
 	ring.scale = Vector3.ONE * 0.45
 
-	var tw: Tween = parent.create_tween()
+	var tw: Tween = ring.create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(ring, "scale", Vector3.ONE * 2.1, 0.14).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	tw.tween_property(ring, "position", pos + d * 0.95, 0.14)
@@ -364,7 +364,7 @@ static func spawn_smoke_plume(parent: Node, pos: Vector3, color: Color = Color(0
 
 		var drift: Vector3 = Vector3(randf_range(-0.65, 0.65), rise_speed * randf_range(0.8, 1.35), randf_range(-0.65, 0.65))
 		var p_life: float = life * randf_range(0.82, 1.22)
-		var tw: Tween = parent.create_tween()
+		var tw: Tween = mi.create_tween()
 		tw.set_parallel(true)
 		tw.tween_property(mi, "position", mi.position + drift * p_life, p_life).set_ease(Tween.EASE_OUT)
 		tw.tween_property(mi, "scale", Vector3.ONE * s1, p_life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)

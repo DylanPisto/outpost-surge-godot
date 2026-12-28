@@ -56,7 +56,7 @@ var silence_time: float = 0.0
 @export var dash_stamina_cost: float = 1.0
 @export var double_jump_stamina_cost: float = 1.0
 @export var allow_wall_jump: bool = true
-@export var allow_wall_mantle: bool = false
+@export var allow_wall_mantle: bool = true
 
 @export_group("Slide & Slide-Jump")
 @export var slide_min_speed: float = 3.8
@@ -337,6 +337,10 @@ var _head_pitch: float = -0.10
 var _mantle_tween: Tween = null
 var _mantle_vault_dip: float = 0.0
 var _dash_timer: float = 0.0
+var _dash_elapsed: float = 0.0
+var _dash_jump_grace: float = 0.0
+var _dash_was_ground: bool = false
+var _dash_jump_ready: bool = false
 var _dash_pose_active: bool = false
 var _dash_pose_phase: int = 0
 var _shown_dash_phase: int = 0
@@ -735,10 +739,20 @@ func _find_animation_player(node: Node) -> AnimationPlayer:
 	return null
 
 func _reset_gym_state() -> void:
+	if _mantle_tween != null and _mantle_tween.is_running():
+		_mantle_tween.kill()
+	_mantle_tween = null
+	_mantle_vault_dip = 0.0
+	if collision_shape != null:
+		collision_shape.disabled = false
 	position = _spawn_pos
 	velocity = Vector3.ZERO
 	state = State.NORMAL
 	_dash_timer = 0.0
+	_dash_elapsed = 0.0
+	_dash_jump_grace = 0.0
+	_dash_was_ground = false
+	_dash_jump_ready = false
 	_dash_pose_active = false
 	_slide_entry_left = 0.0
 	_visual_land_offset = 0.0
@@ -882,6 +896,9 @@ func _client_reset_run_boons_rpc() -> void:
 	stamina_bars = minf(stamina_bars, max_stamina_bars)
 	max_hp = float(hero.get("hp", 105.0))
 	hp = minf(hp, max_hp)
+	overshield = 0.0
+	overshield_time_left = 0.0
+	overshield_max_display = 0.0
 
 func teleport_to_dungeon_point(target_pos: Vector3, face_yaw: float = 0.0) -> void:
 	if not _is_server_or_solo():
@@ -897,10 +914,20 @@ func _client_teleport_dungeon_rpc(target_pos: Vector3, face_yaw: float) -> void:
 	var sender: int = multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 0
 	if sender != 0 and sender != 1:
 		return
+	if _mantle_tween != null and _mantle_tween.is_running():
+		_mantle_tween.kill()
+	_mantle_tween = null
+	_mantle_vault_dip = 0.0
+	if collision_shape != null:
+		collision_shape.disabled = false
 	global_position = target_pos
 	velocity = Vector3.ZERO
 	state = State.NORMAL
 	_dash_timer = 0.0
+	_dash_elapsed = 0.0
+	_dash_jump_grace = 0.0
+	_dash_was_ground = false
+	_dash_jump_ready = false
 	rotation.y = face_yaw
 	_has_prev_visual_pos = false
 
@@ -1041,8 +1068,9 @@ func _update_visual_rig(delta: float) -> void:
 			_anim_backpedaling = false
 			_anim_strafe_mode = 0
 			_anim_rig.compute_idle_hip_lag(rotation.y, delta, false, true)
-			# Deadlock slide: legs follow momentum vector while upper body counter-rotates to crosshair
-			target_yaw = atan2(-right_spd, fwd_spd)
+			# Deadlock slide: legs follow momentum vector (clamped to +/-82 deg so chest/guns stay locked dead-on crosshair)
+			var raw_slide_yaw: float = atan2(-right_spd, fwd_spd)
+			target_yaw = clampf(raw_slide_yaw, deg_to_rad(-82.0), deg_to_rad(82.0))
 		elif is_dashing_rig or is_bulldozer_charging or is_shield_slamming:
 			_anim_backpedaling = false
 			_anim_strafe_mode = 0
@@ -1057,7 +1085,7 @@ func _update_visual_rig(delta: float) -> void:
 					_anim_strafe_mode = 3
 					_anim_backpedaling = false
 					target_yaw = clampf(atan2(dir_right, maxf(0.15, -dir_fwd)), deg_to_rad(-22.0), deg_to_rad(22.0))
-				elif absf(dir_right) > 0.52 * dir_spd and absf(dir_right) >= absf(dir_fwd) * 0.95:
+				elif absf(dir_right) > 0.52 * dir_spd and absf(dir_right) >= absf(dir_fwd) * 1.15:
 					_anim_strafe_mode = 1 if dir_right < 0.0 else 2
 					_anim_backpedaling = false
 					target_yaw = clampf(-dir_right / maxf(dir_spd, 0.1) * deg_to_rad(18.0), deg_to_rad(-20.0), deg_to_rad(20.0))
@@ -1091,20 +1119,21 @@ func _update_visual_rig(delta: float) -> void:
 	var ref_run: float = maxf(run_speed, 1.0)
 	var eff_fwd: float = lerpf(fwd_spd, dir_fwd, 0.35)
 	var eff_right: float = lerpf(right_spd, dir_right, 0.35)
-	var target_pitch: float = clampf(eff_fwd / ref_run, -0.6, 1.35) * lean_max
+	# Godot +X rotation tilts -Z UP (backward); NEGATIVE X tilts the hero's head & torso FORWARD along -Z!
+	var target_pitch: float = -clampf(eff_fwd / ref_run, -0.6, 1.35) * lean_max
 	if fallback_slide:
 		target_pitch = 0.45
 	elif state == State.MANTLING:
 		target_pitch = -0.10 if (_anim_player != null and _anim_player.has_animation("mantle")) else -0.22
 	elif is_bulldozer_charging:
 		# Abrams shoulder-charge forward bull lean
-		target_pitch = 0.26
+		target_pitch = -0.26
 	elif is_phantom_slicing:
-		target_pitch = 0.22
+		target_pitch = -0.22
 	elif state == State.SLIDING:
 		target_pitch = 0.06
 	elif hero_id == 2 and (is_smoke_mode or _active_anim == "fly"):
-		target_pitch = clampf(eff_fwd / ref_run, -0.45, 1.35) * (lean_max * 1.45) + 0.08
+		target_pitch = -clampf(eff_fwd / ref_run, -0.45, 1.35) * (lean_max * 1.45) - 0.08
 	target_pitch += _anim_rig.get_air_dash_pitch()
 
 	var target_roll: float = clampf(-eff_right / ref_run, -1.2, 1.2) * bank_max + clampf(_smoothed_mouse_turn * 0.045, -0.055, 0.055) + _anim_rig.get_wall_kick_roll()
@@ -1719,7 +1748,17 @@ func _tick_local_timers(delta: float) -> void:
 	elif stamina_bars < max_stamina_bars:
 		stamina_bars = minf(max_stamina_bars, stamina_bars + stamina_regen_rate * delta)
 
-	_dash_timer = maxf(0.0, _dash_timer - delta)
+	var was_dashing: bool = _dash_timer > 0.0
+	if _dash_timer > 0.0:
+		_dash_timer = maxf(0.0, _dash_timer - delta)
+		_dash_elapsed += delta
+		if _dash_timer <= 0.0 and was_dashing and _dash_was_ground:
+			_dash_jump_grace = 0.09
+	elif _dash_jump_grace > 0.0:
+		_dash_jump_grace = maxf(0.0, _dash_jump_grace - delta)
+		if _dash_jump_grace <= 0.0:
+			_dash_was_ground = false
+	_dash_jump_ready = _dash_was_ground and ((_dash_timer > 0.0 and _dash_elapsed >= 0.09) or _dash_jump_grace > 0.0)
 	_dash_cd_left = maxf(0.0, _dash_cd_left - delta)
 	_slide_cd_timer = maxf(0.0, _slide_cd_timer - delta)
 	_stamina_fail_flash = maxf(0.0, _stamina_fail_flash - delta)
@@ -1906,16 +1945,15 @@ func _try_dash(wish_dir: Vector3) -> void:
 		dash_dir.y = 0.0
 		dash_dir = dash_dir.normalized()
 
-	var is_healer_air_dash: bool = (hero_id == 2 and not is_on_floor() and not is_smoke_mode)
-	var cost: float = (max_stamina_bars * healer_air_dash_stamina_pct) if is_healer_air_dash else dash_stamina_cost
-	if not consume_stamina(cost):
+	if not consume_stamina(dash_stamina_cost):
 		return
 
 	var cd_mult: float = (1.0 - smoke_dash_cd_reduction) if (hero_id == 2 and is_smoke_mode) else 1.0
 	_dash_cd_left = ground_dash_cd * cd_mult
 
 	var spd_mult: float = _get_effective_speed_mult()
-	var airborne_dash: bool = (not is_on_floor()) or (hero_id == 2 and is_smoke_mode)
+	var grounded_dash: bool = is_on_floor() and not (hero_id == 2 and is_smoke_mode)
+	var airborne_dash: bool = not grounded_dash
 	var local_dash_dir: Vector3 = (global_transform.basis.inverse() * dash_dir)
 	local_dash_dir.y = 0.0
 	if local_dash_dir.length_squared() < 0.001:
@@ -1927,31 +1965,22 @@ func _try_dash(wish_dir: Vector3) -> void:
 	if hero_id == 2 and is_smoke_mode:
 		dash_col = Color(0.68, 0.24, 1.0)
 
-	if is_healer_air_dash:
-		var air_dash_dur: float = 0.28
-		var air_dash_spd: float = healer_air_dash_burst / air_dash_dur
-		velocity.x = dash_dir.x * air_dash_spd
-		velocity.z = dash_dir.z * air_dash_spd
-		velocity.y = maxf(velocity.y, 0.0)
-		_dash_timer = air_dash_dur
-		_trigger_callout("AIR DASH!")
-		_anim_rig.trigger_air_dash(local_dash_dir, air_dash_dur)
+	var current_h: float = Vector2(velocity.x, velocity.z).length()
+	var target_h: float = maxf(current_h, dash_speed * spd_mult)
+	velocity.x = dash_dir.x * target_h
+	velocity.z = dash_dir.z * target_h
+	if not is_on_floor() and not is_smoke_mode:
+		velocity.y = maxf(velocity.y, 1.8)
+	_dash_timer = dash_duration
+	_dash_elapsed = 0.0
+	_dash_jump_grace = 0.0
+	_dash_was_ground = grounded_dash
+	_dash_jump_ready = false
+	if airborne_dash:
+		_anim_rig.trigger_air_dash(local_dash_dir, dash_duration + 0.08)
 		VfxManager.spawn_air_dash_fx(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), dash_dir, dash_col)
 		if multiplayer.has_multiplayer_peer():
-			_client_remote_air_dash_rpc.rpc(local_dash_dir, dash_dir, dash_col, air_dash_dur)
-	else:
-		var current_h: float = Vector2(velocity.x, velocity.z).length()
-		var target_h: float = maxf(current_h, dash_speed * spd_mult)
-		velocity.x = dash_dir.x * target_h
-		velocity.z = dash_dir.z * target_h
-		if not is_on_floor() and not is_smoke_mode:
-			velocity.y = maxf(velocity.y, 1.8)
-		_dash_timer = dash_duration
-		if airborne_dash:
-			_anim_rig.trigger_air_dash(local_dash_dir, dash_duration + 0.08)
-			VfxManager.spawn_air_dash_fx(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), dash_dir, dash_col)
-			if multiplayer.has_multiplayer_peer():
-				_client_remote_air_dash_rpc.rpc(local_dash_dir, dash_dir, dash_col, dash_duration + 0.08)
+			_client_remote_air_dash_rpc.rpc(local_dash_dir, dash_dir, dash_col, dash_duration + 0.08)
 	_dash_pose_active = true
 	_dash_pose_phase ^= ANIM_DASH_PHASE
 	if state == State.SLIDING:
@@ -1974,7 +2003,9 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 
 	if is_on_floor() and input_active and _slide_cd_timer <= 0.0 and not is_bullet_tempest and Input.is_action_pressed("crouch"):
 		var land_boost: float = clampf(_prev_air_vy * air_slide_landing_bonus, 0.0, 2.2) if not _was_on_floor_prev else 0.0
-		if horiz_speed + land_boost >= slide_min_speed:
+		var on_flat: bool = get_floor_normal().y > 0.96 and land_boost <= 0.1
+		var req_slide_spd: float = (run_speed * spd_mult * 0.84) if on_flat else slide_min_speed
+		if horiz_speed + land_boost >= req_slide_spd:
 			_enter_slide(horiz_vel, wish_dir, land_boost)
 			return
 
@@ -1987,7 +2018,7 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 
 		if is_on_floor():
 			if wish_dir != Vector3.ZERO:
-				if horiz_speed > target_speed and horiz_vel.normalized().dot(wish_dir) > 0.25:
+				if not is_blocking and horiz_speed > target_speed and horiz_vel.normalized().dot(wish_dir) > 0.25:
 					var decayed_spd: float = maxf(target_speed, horiz_speed - overspeed_decay * delta)
 					var steered: Vector3 = horiz_vel.normalized().lerp(wish_dir, clampf(eff_g_accel * delta * 0.4, 0.0, 1.0)).normalized()
 					horiz_vel = steered * decayed_spd
@@ -2005,14 +2036,33 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 		if _jump_buffer_timer > 0.0:
 			_jump_buffer_timer = 0.0
 			_coyote_timer = 0.0
-			if _dash_timer > 0.0:
+			if _dash_jump_ready:
+				# Authentic Deadlock Dash-Jump: stamina-free momentum carry inside the green sweet-spot window!
+				_dash_timer = 0.0
+				_dash_jump_grace = 0.0
+				_dash_was_ground = false
+				_dash_jump_ready = false
 				_dash_pose_active = false
 				var d_dir: Vector3 = horiz_vel.normalized() if horiz_speed > 0.2 else -global_transform.basis.z
 				d_dir.y = 0.0
 				d_dir = d_dir.normalized()
-				var dj_speed: float = maxf(horiz_speed, dash_speed * spd_mult * 0.94)
+				var dj_speed: float = maxf(horiz_speed * 1.12, dash_speed * spd_mult * 1.18)
 				velocity.x = d_dir.x * dj_speed
 				velocity.z = d_dir.z * dj_speed
+				velocity.y = eff_jump * 1.06
+				_fov_pulse = maxf(_fov_pulse, 6.5)
+				_trigger_callout("DASH-JUMP!")
+			elif _dash_timer > 0.0:
+				# Early jump (< 0.09s) cancels dash cleanly without sweet-spot burst
+				_dash_timer = 0.0
+				_dash_was_ground = false
+				_dash_pose_active = false
+				var e_dir: Vector3 = horiz_vel.normalized() if horiz_speed > 0.2 else -global_transform.basis.z
+				e_dir.y = 0.0
+				e_dir = e_dir.normalized()
+				var e_spd: float = minf(horiz_speed, dash_speed * spd_mult * 0.88)
+				velocity.x = e_dir.x * e_spd
+				velocity.z = e_dir.z * e_spd
 				velocity.y = eff_jump * 0.96
 			else:
 				velocity.y = eff_jump
@@ -2079,6 +2129,8 @@ func _process_normal_state(delta: float, wish_dir: Vector3, input_active: bool) 
 
 func _enter_slide(horiz_vel: Vector3, wish_dir: Vector3, land_boost: float = 0.0) -> void:
 	_dash_pose_active = false
+	_dash_jump_ready = false
+	_dash_jump_grace = 0.0
 	state = State.SLIDING
 	_slide_cd_timer = slide_cooldown
 	var dir: Vector3 = horiz_vel.normalized() if horiz_vel.length_squared() > 0.001 else wish_dir
@@ -2088,7 +2140,8 @@ func _enter_slide(horiz_vel: Vector3, wish_dir: Vector3, land_boost: float = 0.0
 		dir = dir.normalized()
 	_slide_dir = dir
 	var burst_mult: float = float(hero.get("slide_burst_mult", 1.0))
-	var target_burst: float = clampf(maxf((horiz_vel.length() + land_boost) * 1.22, slide_burst_speed * burst_mult), slide_min_speed, slide_max_speed)
+	var entry_spd: float = horiz_vel.length() + land_boost
+	var target_burst: float = clampf(maxf(entry_spd * 1.24, minf(slide_burst_speed * burst_mult, entry_spd * 1.38)), slide_min_speed, slide_max_speed)
 	var start_speed: float = lerpf(horiz_vel.length(), target_burst, 0.78)
 	_slide_burst_goal = target_burst
 	_slide_entry_left = slide_entry_blend_time
@@ -3311,7 +3364,7 @@ func _fire_bullet_tempest_volley_server() -> void:
 	var peer: int = get_multiplayer_authority()
 	_spawn_combat_projectile(muzzle, dir, spd, float(hero["dmg"]) * run_dmg_mult, col, peer, false, bullet_tempest_corruption_chance, "dart")
 	if multiplayer.has_multiplayer_peer() and multiplayer.get_peers().size() > 0:
-		_client_remote_projectile_rpc.rpc(muzzle, dir, spd, col, 0)
+		_client_remote_projectile_rpc.rpc(muzzle, dir, spd, col, 0, "dart")
 
 func activate_smoke_form() -> void:
 	if hero_id != 2 or is_smoke_mode or _smoke_form_cd_left > 0.01:
@@ -3553,9 +3606,13 @@ func _update_hud() -> void:
 		if i < _bar_styles_full.size():
 			var fg: StyleBoxFlat = _bar_styles_full[i]
 			var bg: StyleBoxFlat = _bar_styles_bg[i]
-			bg.border_color = Color(1.0, 0.35, 0.32, 0.98) if (_stamina_fail_flash > 0.0 and bar_val < 1.0) else Color(0.22, 0.32, 0.45, 0.95)
-			fg.bg_color = Color(0.20, 0.90, 1.0, 0.98) if bar_val >= 0.999 else Color(0.95, 0.72, 0.25, 0.88)
-	stamina_hint.text = "STAMINA  %d / 3" % int(floorf(stamina_bars + 0.001))
+			if _dash_jump_ready:
+				bg.border_color = Color(0.24, 1.0, 0.46, 0.98)
+				fg.bg_color = Color(0.24, 1.0, 0.46, 0.98)
+			else:
+				bg.border_color = Color(1.0, 0.35, 0.32, 0.98) if (_stamina_fail_flash > 0.0 and bar_val < 1.0) else Color(0.22, 0.32, 0.45, 0.95)
+				fg.bg_color = Color(0.20, 0.90, 1.0, 0.98) if bar_val >= 0.999 else Color(0.95, 0.72, 0.25, 0.88)
+	stamina_hint.text = "DASH-JUMP NOW!" if _dash_jump_ready else ("STAMINA  %d / 3" % int(floorf(stamina_bars + 0.001)))
 
 	hitmarker.visible = _hitmarker_timer > 0.0
 	if hitmarker.visible:

@@ -229,6 +229,7 @@ func _client_stop_run_rpc(return_players_to_gym: bool) -> void:
 	boss_defeated = false
 	_spawning = false
 	_shop_slots.clear()
+	active_boons.clear()
 	_transition_lock = 0.8
 	_clear_dungeon_nodes()
 	if _is_server_or_solo():
@@ -287,13 +288,14 @@ func _client_advance_node_rpc(target_id: int) -> void:
 		if oldest != null and is_instance_valid(oldest):
 			oldest.queue_free()
 
-	# Guide players cleanly into the mouth of the 10m Airlock Connector Tunnel looking straight down the new lane!
+	# Deploy players cleanly INSIDE the new room entrance (past the EntrySealDoor at local Z=+0.35)
 	if _is_server_or_solo():
-		var tunnel_entry: Vector3 = Vector3(0.0, 0.35, _current_room_z + FoundryRoomBuilder.CONNECTOR_LEN - 2.0)
+		var local_sp: Vector3 = _current_room.get("spawn_point", Vector3(0.0, 0.35, -3.2)) as Vector3
+		var room_entry: Vector3 = Vector3(local_sp.x, maxf(0.35, local_sp.y), _current_room_z + local_sp.z)
 		var slot: int = 0
 		for p: PlayerController in _all_players():
-			var off: Vector3 = Vector3(float(slot - 1) * 1.4 if slot > 0 else 0.0, 0.0, float(slot) * 0.8)
-			p.teleport_to_dungeon_point(tunnel_entry + off, 0.0)
+			var off: Vector3 = Vector3(float(slot - 1) * 1.4 if slot > 0 else 0.0, 0.0, -float(slot) * 0.6)
+			p.teleport_to_dungeon_point(room_entry + off, 0.0)
 			slot += 1
 		_begin_room_encounter(graph.get_node_data(current_node_id))
 	_sync_hud()
@@ -338,6 +340,13 @@ func _on_rest_pad_entered(body: Node3D) -> void:
 	if p.hp < p.max_hp - 1.0 or p.overshield < 55.0:
 		p.apply_run_boon("coolant", "COOLANT BAY FULL REPAIR")
 
+@rpc("authority", "call_local", "reliable")
+func _client_seal_entry_door_rpc(sealed: bool) -> void:
+	var entry_door: CSGBox3D = _current_room.get("entry_door", null) as CSGBox3D
+	if entry_door != null:
+		entry_door.visible = sealed
+		entry_door.use_collision = sealed
+
 func _begin_room_encounter(nd: Dictionary) -> void:
 	var ntype: int = int(nd["type"])
 	var fl: int = int(nd["floor"])
@@ -359,11 +368,11 @@ func _begin_room_encounter(nd: Dictionary) -> void:
 		_mark_room_cleared(true)
 		return
 
-	# Seal entry airlock once combat begins
-	var entry_door: CSGBox3D = _current_room.get("entry_door", null) as CSGBox3D
-	if entry_door != null:
-		entry_door.visible = true
-		entry_door.use_collision = true
+	# Seal entry airlock once combat begins (replicated to all clients)
+	if multiplayer.has_multiplayer_peer():
+		_client_seal_entry_door_rpc.rpc(true)
+	else:
+		_client_seal_entry_door_rpc(true)
 
 	var squad: Array[int] = _build_foundry_squad(ntype, fl)
 	var player_mult: float = 1.0 + 0.50 * float(maxi(0, _all_players().size() - 1))
@@ -444,15 +453,26 @@ func spawn_adds(kind: int, count: int, near: Vector3) -> void:
 	var allow: int = mini(count, maxi(0, 4 - live_adds))
 	if allow <= 0:
 		return
+	var rw: float = float(_current_room.get("width", 36.0))
+	var rl: float = float(_current_room.get("length", 40.0))
+	var half_x: float = maxf(4.0, rw * 0.5 - 2.8)
+	var min_z: float = _current_room_z - rl + 5.0
+	var max_z: float = _current_room_z - 5.5
+	var is_boss_room: bool = graph != null and int(graph.get_node_data(current_node_id).get("type", -1)) == FoundryRouteGraph.NodeType.BOSS
+	var dais_front_z: float = _current_room_z - rl + 17.5
 	for i: int in range(allow):
 		var target_pos: Vector3 = near
 		if count > 1:
 			var ang: float = TAU * float(i) / float(allow) + randf() * 0.35
 			target_pos = near + Vector3(cos(ang), 0.0, sin(ang)) * 6.0
-		# Clamp safely inside current procedural Foundry room interior
-		var clamped_x: float = clampf(target_pos.x, -15.5, 15.5)
-		var clamped_z: float = clampf(target_pos.z, _current_room_z - 42.0, _current_room_z - 6.0)
-		target_pos = Vector3(clamped_x, 0.08, clamped_z)
+		# Clamp dynamically inside current procedural Foundry room interior
+		var clamped_x: float = clampf(target_pos.x, -half_x, half_x)
+		var clamped_z: float = clampf(target_pos.z, min_z, max_z)
+		var spawn_y: float = 0.12
+		# Keep Boss room adds clear of the solid 1.5m Crucible Dais footprint
+		if is_boss_room and clamped_z < dais_front_z and absf(clamped_x) < 9.8:
+			clamped_z = minf(max_z, dais_front_z + 1.5)
+		target_pos = Vector3(clamped_x, spawn_y, clamped_z)
 		_spawn_foundry_enemy(kind, target_pos, 0.65, 1.15)
 
 func alive_enemies() -> Array[FoundryEnemy]:

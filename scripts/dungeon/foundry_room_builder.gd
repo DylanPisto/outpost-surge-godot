@@ -379,8 +379,8 @@ func _build_conduit_gauntlet(
 	_add_tesla_pylon(geo, decor, sockets, Vector3(-6.5, 0.0, -35.5))
 	_add_tesla_pylon(geo, decor, sockets, Vector3(6.5, 0.0, -35.5))
 
-	# Elevated sniper perches at the mid-deck and far end
-	perch_spawns.append(Vector3(0.0, 2.85, -21.8))
+	# Elevated sniper perches at the mid-deck (offset clear of the center BouncePad) and far end
+	perch_spawns.append(Vector3(-2.3, 2.85, -21.8))
 	perch_spawns.append(Vector3(-4.0, 0.1, -35.5))
 	perch_spawns.append(Vector3(4.0, 0.1, -35.5))
 	enemy_spawns.append(Vector3(0.0, 0.1, -34.0))
@@ -532,35 +532,39 @@ func _build_crucible_boss_dais(
 	molten_hazards: Array[Area3D]
 ) -> Vector3:
 	# Monumental Electric Cyberpunk Foundry Boss Arena modeled after Biome 1 Concept v2:
-	# Central metal staircase -> Elevated Crucible Boss Dais -> Pouring Molten Vat + Yellow Robotic Smelting Arms + Overhead Crane + 4 Tesla Coils!
+	# Central smooth climbable ramp -> Elevated Crucible Boss Dais -> Pouring Molten Vat + Wide Twin Yellow Robotic Smelting Arms + Overhead Crane + 4 Tesla Coils!
 	var dais_z: float = -l + 10.0
-	_add_box(geo, Vector3(0.0, 0.75, dais_z), Vector3(14.0, 1.5, 11.0), _mat_gantry)
-	# Wide industrial steps up to the dais
-	_add_box(geo, Vector3(0.0, 0.25, dais_z + 6.4), Vector3(8.5, 0.5, 1.8), _mat_trim)
-	_add_box(geo, Vector3(0.0, 0.50, dais_z + 5.2), Vector3(8.5, 1.0, 1.6), _mat_trim)
+	_add_box(geo, Vector3(0.0, 0.75, dais_z), Vector3(18.0, 1.5, 13.0), _mat_gantry)
+	# Smooth 16.7-deg industrial ramp up to the 1.5m dais (climbable by players and 6.4m Candle-Weaver without step snagging)
+	var dais_ramp: CSGBox3D = CSGBox3D.new()
+	dais_ramp.size = Vector3(9.2, 0.40, 5.4)
+	dais_ramp.position = Vector3(0.0, 0.56, dais_z + 8.95)
+	dais_ramp.rotation.x = 0.2915
+	dais_ramp.material = _mat_trim
+	geo.add_child(dais_ramp)
 
-	# Hero Centerpiece: Towering Pouring Molten Crucible Vat + Twin Yellow Robotic Smelting Arms
-	var vat_pos: Vector3 = Vector3(0.0, 0.0, -l + 3.2)
+	# Hero Centerpiece: Towering Pouring Molten Crucible Vat + Wide Twin Yellow Robotic Smelting Arms
+	var vat_pos: Vector3 = Vector3(0.0, 0.0, -l + 2.6)
 	var vat_socket: Marker3D = Marker3D.new()
 	vat_socket.name = "Socket_CrucibleVat"
 	vat_socket.position = vat_pos
 	sockets.add_child(vat_socket)
 
-	_add_box(geo, vat_pos + Vector3(0.0, 4.2, 0.0), Vector3(5.4, 4.8, 3.6), _mat_trim)
-	_add_box(decor, vat_pos + Vector3(0.0, 2.2, 1.9), Vector3(1.6, 4.2, 0.45), _mat_molten) # Pouring molten stream!
-	_add_box(decor, vat_pos + Vector3(0.0, 6.7, 0.0), Vector3(5.0, 0.35, 3.2), _mat_molten)
+	_add_box(geo, vat_pos + Vector3(0.0, 4.2, 0.0), Vector3(5.4, 4.8, 3.2), _mat_trim)
+	_add_box(decor, vat_pos + Vector3(0.0, 2.2, 1.7), Vector3(1.6, 4.2, 0.45), _mat_molten) # Pouring molten stream!
+	_add_box(decor, vat_pos + Vector3(0.0, 6.7, 0.0), Vector3(5.0, 0.35, 3.0), _mat_molten)
 
-	# Twin Yellow Robotic Smelting Arms flanking the vat
-	for sx: float in [-5.8, 5.8]:
+	# Twin Yellow Robotic Smelting Arms framing the dais wide & high (full clearance for 6.4m Candle-Weaver)
+	for sx: float in [-8.4, 8.4]:
 		var arm_socket: Marker3D = Marker3D.new()
 		arm_socket.name = "Socket_RoboticArm_%s" % ("L" if sx < 0.0 else "R")
-		arm_socket.position = Vector3(sx, 1.5, dais_z - 2.0)
+		arm_socket.position = Vector3(sx, 1.5, dais_z - 3.0)
 		sockets.add_child(arm_socket)
-		_add_box(geo, Vector3(sx, 3.4, dais_z - 2.0), Vector3(1.4, 4.2, 1.4), _mat_robot_yellow)
-		_add_box(decor, Vector3(sx * 0.72, 5.2, dais_z - 1.2), Vector3(3.4, 0.9, 0.9), _mat_robot_yellow)
+		_add_box(geo, Vector3(sx, 4.2, dais_z - 3.0), Vector3(1.4, 5.4, 1.4), _mat_robot_yellow)
+		_add_box(decor, Vector3(sx * 0.84, 7.2, dais_z - 2.2), Vector3(2.8, 0.9, 0.9), _mat_robot_yellow)
 
 	# Overhead gantry crane bridge
-	_add_box(decor, Vector3(0.0, 8.6, dais_z + 3.0), Vector3(w - 2.0, 0.9, 1.8), _mat_robot_yellow)
+	_add_box(decor, Vector3(0.0, 9.2, dais_z + 3.0), Vector3(w - 2.0, 0.9, 1.8), _mat_robot_yellow)
 
 	# Flanking elevated catwalks + cyan LED wall-jump panels + 4 Tesla Coil Pylons + molten side channels
 	_add_box(geo, Vector3(-w * 0.5 + 2.8, 3.0, -l * 0.5), Vector3(4.6, 0.5, l - 12.0), _mat_gantry)
@@ -586,9 +590,9 @@ func _build_crucible_boss_dais(
 
 	perch_spawns.append(Vector3(-w * 0.5 + 2.8, 3.35, -18.0))
 	perch_spawns.append(Vector3(w * 0.5 - 2.8, 3.35, -18.0))
-	enemy_spawns.append(Vector3(-6.0, 0.1, -20.0))
-	enemy_spawns.append(Vector3(6.0, 0.1, -20.0))
-	return Vector3(0.0, 1.65, dais_z)
+	enemy_spawns.append(Vector3(-6.0, 0.1, -18.5))
+	enemy_spawns.append(Vector3(6.0, 0.1, -18.5))
+	return Vector3(0.0, 1.65, dais_z + 1.0)
 
 func _build_exit_gates(root: Node3D, decor: Node3D, w: float, l: float, next_nodes: Array[Dictionary]) -> Array[Dictionary]:
 	var gates: Array[Dictionary] = []

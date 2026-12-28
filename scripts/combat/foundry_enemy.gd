@@ -184,6 +184,8 @@ var _flame_hit_cd: Dictionary = {}
 var _summon_cd: float = 0.0
 var damage_parts: EnemyDamageParts = null
 var _elem_hit_fx_cd: float = 0.0
+var _core_fx_cd: float = 0.0
+var _visual_top_y: float = 0.0
 var mode_name: String = ""
 var _mode_ring: MeshInstance3D = null
 var _mode_ring_mat: StandardMaterial3D = null
@@ -219,6 +221,7 @@ func _build_capsule() -> void:
 	_head_mat = StandardMaterial3D.new()
 	var rad: float = BODY_RADIUS[kind]
 	var body_h: float = BODY_HEIGHT[kind]
+	_visual_top_y = body_h
 	_weakpoint_y = body_h * 0.72
 	var col: CollisionShape3D = CollisionShape3D.new()
 	var cap: CapsuleShape3D = CapsuleShape3D.new()
@@ -249,7 +252,7 @@ func _build_capsule() -> void:
 	damage_parts.setup(kind, rad, body_h, max_health)
 
 	_hp_label = Label3D.new()
-	_hp_label.position = Vector3(0.0, body_h + (0.95 if is_boss() else 0.5), 0.0)
+	_hp_label.position = Vector3(0.0, maxf(body_h, _visual_top_y) + (0.95 if is_boss() else 0.5), 0.0)
 	_hp_label.font_size = 42 if is_boss() else 30
 	_hp_label.outline_size = 9 if is_boss() else 7
 	_hp_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -395,6 +398,7 @@ func _fit_model() -> void:
 	var s: float = MODEL_TARGET_SIZE[kind] / maxf(span, 0.05)
 	_visual.scale = Vector3.ONE * s
 	_visual.position.y = -min_p.y * s
+	_visual_top_y = maxf(BODY_HEIGHT[kind], (max_p.y - min_p.y) * s)
 
 # --------------------------------------------------------------------------------------------
 # Replicated presentation
@@ -430,6 +434,25 @@ func _flame_rpc(on: bool) -> void:
 	if _flame_beam != null:
 		_flame_beam.visible = on
 
+func _get_floor_y_at(pos: Vector3) -> float:
+	if not is_inside_tree():
+		return 0.0
+	var world: World3D = get_world_3d()
+	if world == null:
+		return 0.0
+	var space: PhysicsDirectSpaceState3D = world.direct_space_state
+	if space == null:
+		return 0.0
+	var q: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.create(
+		pos + Vector3(0.0, 1.5, 0.0),
+		pos - Vector3(0.0, 30.0, 0.0),
+		1
+	)
+	var hit: Dictionary = space.intersect_ray(q)
+	if not hit.is_empty():
+		return (hit["position"] as Vector3).y
+	return 0.0
+
 @rpc("authority", "call_local", "reliable")
 func _indicator_rpc(shape: int, pos: Vector3, yaw: float, a: float, b: float, dur: float, col: Color) -> void:
 	var mi: MeshInstance3D = MeshInstance3D.new()
@@ -450,7 +473,8 @@ func _indicator_rpc(shape: int, pos: Vector3, yaw: float, a: float, b: float, du
 	mat.albedo_color = Color(col.r, col.g, col.b, 0.38)
 	mi.material_override = mat
 	get_parent().add_child(mi)
-	mi.global_position = pos + Vector3(0.0, 0.06, 0.0)
+	var fy: float = _get_floor_y_at(pos)
+	mi.global_position = Vector3(pos.x, fy + 0.06, pos.z)
 	mi.rotation.y = yaw
 	if shape == 1:
 		# box is centred; shift so the strip starts at pos and extends forward (-Z)
@@ -474,10 +498,12 @@ func _spawn_orb_rpc(orb_name: String, spawn_pos: Vector3, vel: Vector3, dmg: flo
 
 @rpc("authority", "call_local", "reliable")
 func _spawn_slick_rpc(pos: Vector3, delay: float) -> void:
+	var fy: float = _get_floor_y_at(pos)
+	var ground_pos: Vector3 = Vector3(pos.x, fy, pos.z)
 	var slick: WaxSlick = WaxSlick.new()
-	slick.setup(pos, slick_radius, slick_duration, delay, slick_tick_damage * dmg_mult, self)
+	slick.setup(ground_pos, slick_radius, slick_duration, delay, slick_tick_damage * dmg_mult, self)
 	get_parent().add_child(slick)
-	slick.global_position = pos
+	slick.global_position = ground_pos
 
 @rpc("authority", "call_local", "reliable")
 func _blast_fx_rpc(pos: Vector3, radius: float, col: Color) -> void:
@@ -500,7 +526,8 @@ func _crack_armor_part_rpc(part_idx: int, hp_ratio: float) -> void:
 func _break_armor_part_rpc(part_idx: int, hit_dir: Vector3) -> void:
 	if damage_parts == null:
 		return
-	var info: Dictionary = damage_parts.break_part(part_idx, hit_dir, get_parent(), global_position.y)
+	var fy: float = _get_floor_y_at(global_position)
+	var info: Dictionary = damage_parts.break_part(part_idx, hit_dir, get_parent(), fy)
 	if not info.is_empty():
 		var wpos: Vector3 = info["world_pos"] as Vector3
 		var lbl: String = str(info["label"])
@@ -517,18 +544,20 @@ func _core_crit_fx_rpc(pos: Vector3, label: String, col: Color) -> void:
 func _death_armor_finish_rpc() -> void:
 	if damage_parts == null:
 		return
+	var fy: float = _get_floor_y_at(global_position)
 	# Pop one remaining intact plate dramatically on death if any is still attached
 	for i: int in range(damage_parts.get_part_count()):
 		if not damage_parts.is_part_broken(i):
 			var out_dir: Vector3 = (damage_parts.get_part_world_pos(i) - global_position).normalized()
-			damage_parts.break_part(i, out_dir, get_parent(), global_position.y)
+			damage_parts.break_part(i, out_dir, get_parent(), fy)
 			break
 	damage_parts.set_dead()
 
 @rpc("authority", "call_local", "unreliable")
 func _damage_element_fx_rpc(pos: Vector3, out_dir: Vector3, is_core_crit: bool, power: float) -> void:
 	if damage_parts != null:
-		damage_parts.emit_hit_elements(pos, out_dir, get_parent(), global_position.y, is_core_crit, power)
+		var fy: float = _get_floor_y_at(pos)
+		damage_parts.emit_hit_elements(pos, out_dir, get_parent(), fy, is_core_crit, power)
 
 @rpc("authority", "call_local", "reliable")
 func _boss_mode_shift_rpc(new_phase: int, new_title: String, aura_col: Color) -> void:
@@ -569,8 +598,11 @@ func _process(delta: float) -> void:
 	_update_tether_visual()
 	if _elem_hit_fx_cd > 0.0:
 		_elem_hit_fx_cd = maxf(0.0, _elem_hit_fx_cd - delta)
+	if _core_fx_cd > 0.0:
+		_core_fx_cd = maxf(0.0, _core_fx_cd - delta)
 	if damage_parts != null:
-		damage_parts.tick(delta, health / maxf(1.0, max_health), get_parent(), global_position.y)
+		var fy: float = _get_floor_y_at(global_position)
+		damage_parts.tick(delta, health / maxf(1.0, max_health), get_parent(), fy)
 	if _mode_ring != null and _mode_ring.visible:
 		if ai == AI.DEAD:
 			_mode_ring.visible = false
@@ -657,13 +689,15 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 			eff_crit = true
 			# Scale raw amount so GymDummy's 1.5x crit multiplier lands on the exact unique core_mult (2.25x - 2.65x)
 			eff_amt *= (core_mult / EnemyDamageParts.CRIT_BASE_MULT)
-			var fx_pos: Vector3 = hit_pos if hit_pos != Vector3.ZERO else (global_position + Vector3(0.0, BODY_HEIGHT[kind] * 0.6, 0.0))
-			var c_lbl: String = str(part_res["core_label"])
-			var c_col: Color = part_res["core_color"] as Color
-			if multiplayer.has_multiplayer_peer():
-				_core_crit_fx_rpc.rpc(fx_pos, c_lbl, c_col)
-			else:
-				_core_crit_fx_rpc(fx_pos, c_lbl, c_col)
+			if _core_fx_cd <= 0.0:
+				_core_fx_cd = 0.07
+				var fx_pos: Vector3 = hit_pos if hit_pos != Vector3.ZERO else (global_position + Vector3(0.0, BODY_HEIGHT[kind] * 0.6, 0.0))
+				var c_lbl: String = str(part_res["core_label"])
+				var c_col: Color = part_res["core_color"] as Color
+				if multiplayer.has_multiplayer_peer():
+					_core_crit_fx_rpc.rpc(fx_pos, c_lbl, c_col)
+				else:
+					_core_crit_fx_rpc(fx_pos, c_lbl, c_col)
 
 		var newly_broken: Array = part_res["newly_broken"] as Array
 		if newly_broken.is_empty():
@@ -675,7 +709,7 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 				else:
 					_crack_armor_part_rpc(dmg_idx, ratio)
 			# Shed elemental damage FX on weapon hits (smoke, melting wax, glowing green ooze, stone & metal chunks)
-			if eff_amt >= 4.0 and (_elem_hit_fx_cd <= 0.0 or core_hit):
+			if eff_amt >= 4.0 and _elem_hit_fx_cd <= 0.0:
 				_elem_hit_fx_cd = 0.07
 				var e_pos: Vector3 = hit_pos if hit_pos != Vector3.ZERO else (global_position + Vector3(0.0, BODY_HEIGHT[kind] * 0.55, 0.0))
 				var e_dir: Vector3 = _flat(e_pos - global_position)
@@ -746,6 +780,10 @@ func _die() -> void:
 			_flame_rpc.rpc(false)
 	else:
 		_death_armor_finish_rpc()
+		_tele_light_rpc(false, Color.WHITE)
+		_tether_rpc("")
+		if kind == Kind.WEAVER:
+			_flame_rpc(false)
 	_broadcast_status()
 
 func is_dead() -> bool:
@@ -878,6 +916,8 @@ func _cancel_attack() -> void:
 			_flame_rpc.rpc(false)
 	else:
 		_tele_light_rpc(false, Color.WHITE)
+		if kind == Kind.WEAVER:
+			_flame_rpc(false)
 
 # ---- chase / decision making per kind -------------------------------------------------------
 
@@ -1238,7 +1278,9 @@ func _hurt(p: Node3D, dmg: float, as_projectile: bool) -> String:
 	return str(p.call("receive_hit", dmg * dmg_mult, self, global_position, as_projectile))
 
 func _grounded(p: Node3D) -> bool:
-	return p.global_position.y - global_position.y < 0.85
+	if p is CharacterBody3D and (p as CharacterBody3D).is_on_floor():
+		return true
+	return p.global_position.y - _get_floor_y_at(p.global_position) < 0.85
 
 func _next_orb_name() -> String:
 	_orb_seq += 1
@@ -1294,14 +1336,15 @@ func _do_impact() -> void:
 			for i: int in range(count):
 				var off: float = (float(i) - float(count - 1) * 0.5) * spread
 				_fire_orb(_muzzle(), base.rotated(Vector3.UP, off), weaver_web_speed, weaver_web_damage, Color(0.82, 0.9, 1.0))
-			# Bullet-hell ring with a dodgeable gap that rotates each cast (double-wave in Mode 2/3!)
+			# Bullet-hell ring at player torso height (+1.05m) with a dodgeable gap that rotates each cast (double-wave in Mode 2/3!)
+			var ring_muzzle: Vector3 = global_position + Vector3(0.0, 1.05, 0.0)
 			var ring_n: int = weaver_ring_count + phase * 4
 			var gap: int = randi() % ring_n
 			for ri: int in range(ring_n):
 				if ri == gap or ri == (gap + 1) % ring_n:
 					continue
 				var ang: float = TAU * float(ri) / float(ring_n)
-				_fire_orb(_muzzle(), Vector3.FORWARD.rotated(Vector3.UP, ang), weaver_web_speed * 0.72, weaver_web_damage * 0.8, Color(0.7, 0.82, 1.0))
+				_fire_orb(ring_muzzle, Vector3.FORWARD.rotated(Vector3.UP, ang), weaver_web_speed * 0.72, weaver_web_damage * 0.8, Color(0.7, 0.82, 1.0))
 			if phase >= 2:
 				var ring2: int = 10 + (4 if phase >= 3 else 0)
 				var gap2: int = (gap + ring2 / 2) % ring2
@@ -1309,22 +1352,24 @@ func _do_impact() -> void:
 					if ri2 == gap2 or ri2 == (gap2 + 1) % ring2:
 						continue
 					var ang2: float = TAU * (float(ri2) + 0.5) / float(ring2)
-					_fire_orb(_muzzle(), Vector3.FORWARD.rotated(Vector3.UP, ang2), weaver_web_speed * 0.50, weaver_web_damage * 0.75, Color(1.0, 0.62, 0.22))
+					_fire_orb(ring_muzzle, Vector3.FORWARD.rotated(Vector3.UP, ang2), weaver_web_speed * 0.50, weaver_web_damage * 0.75, Color(1.0, 0.62, 0.22))
 		"wax_grid":
 			_strike_boss_lanes(_boss_lane_dirs, 17.5, 2.6, 36.0, Color(1.0, 0.44, 0.10), true)
 		"crucible_rain":
 			for rpt: Vector3 in _boss_rain_pts:
-				_emit_blast(rpt, 3.4, Color(1.0, 0.48, 0.12))
+				var fy: float = _get_floor_y_at(rpt)
+				var g_rpt: Vector3 = Vector3(rpt.x, fy, rpt.z)
+				_emit_blast(g_rpt, 3.4, Color(1.0, 0.48, 0.12))
 				if get_parent() != null:
-					VfxManager.spawn_melting_wax_splatter(get_parent(), rpt + Vector3(0.0, 0.6, 0.0), Vector3.UP, global_position.y, 4, 1.1)
-					VfxManager.spawn_smoke_plume(get_parent(), rpt + Vector3(0.0, 0.4, 0.0), Color(0.20, 0.16, 0.14), 3, 1.1, 2.0, 0.9, Color(1.0, 0.45, 0.10, 0.55))
+					VfxManager.spawn_melting_wax_splatter(get_parent(), g_rpt + Vector3(0.0, 0.6, 0.0), Vector3.UP, fy, 4, 1.1)
+					VfxManager.spawn_smoke_plume(get_parent(), g_rpt + Vector3(0.0, 0.4, 0.0), Color(0.20, 0.16, 0.14), 3, 1.1, 2.0, 0.9, Color(1.0, 0.45, 0.10, 0.55))
 				for p: Node3D in _players():
-					if _flat(p.global_position - rpt).length() <= 3.4 and _grounded(p):
+					if _flat(p.global_position - g_rpt).length() <= 3.4 and _grounded(p):
 						_hurt(p, 44.0, true)
 				if multiplayer.has_multiplayer_peer():
-					_spawn_slick_rpc.rpc(rpt, 0.15)
+					_spawn_slick_rpc.rpc(g_rpt, 0.15)
 				else:
-					_spawn_slick_rpc(rpt, 0.15)
+					_spawn_slick_rpc(g_rpt, 0.15)
 			# Jumpable low radial fire ring to weave through after meteors hit
 			var low_muzzle: Vector3 = global_position + Vector3(0.0, 0.65, 0.0)
 			for k: int in range(10):
@@ -1380,7 +1425,11 @@ func _sapper_explode() -> void:
 	_attack = ""
 	_net_clip("death")
 	if multiplayer.has_multiplayer_peer():
+		_death_armor_finish_rpc.rpc()
 		_tele_light_rpc.rpc(false, Color.WHITE)
+	else:
+		_death_armor_finish_rpc()
+		_tele_light_rpc(false, Color.WHITE)
 	_broadcast_status()
 
 func _tick_quake(delta: float) -> void:

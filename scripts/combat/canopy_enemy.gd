@@ -92,7 +92,7 @@ func _build_capsule() -> void:
 		var bm: BoxMesh = BoxMesh.new()
 		bm.size = Vector3(1.0, 0.85, fab_laser_range)
 		_beam.mesh = bm
-		_beam.position = Vector3(0.0, 3.0, -fab_laser_range * 0.5 - 2.6)
+		_beam.position = Vector3(0.0, 1.15, -fab_laser_range * 0.5 - 2.6)
 		var m: StandardMaterial3D = StandardMaterial3D.new()
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -100,6 +100,13 @@ func _build_capsule() -> void:
 		_beam.material_override = m
 		_beam.visible = false
 		add_child(_beam)
+
+func _die() -> void:
+	if is_canopy():
+		_printing = false
+		_beam_on(false)
+		_set_cloak(false)
+	super._die()
 
 # --------------------------------------------------------------------------------------------
 # Replicated presentation
@@ -214,9 +221,9 @@ func _ai_tick(delta: float) -> void:
 			# Overclock also speeds up cooldowns
 			for k: Variant in _cd.keys():
 				_cd[k] = maxf(0.0, float(_cd[k]) - delta * (overclock_speed - 1.0))
-		if kind == Kind.HAWK:
-			_hawk_gravity_fix(delta)
 	super._ai_tick(delta)
+	if is_canopy() and kind == Kind.HAWK:
+		_hawk_gravity_fix(delta)
 
 func _update_fabricator_phase() -> void:
 	var ratio: float = health / maxf(1.0, max_health)

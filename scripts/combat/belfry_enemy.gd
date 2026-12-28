@@ -232,16 +232,18 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 	var amt: float = amount
 	var st: float = stagger_sec
 
-	# Mystic lantern weakpoint (upper hit or crit): 2.5x damage + shatters active Silence Dome
+	# Mystic lantern weakpoint (front/upper hit or head crit, without double-stacking on exposed core): 2.5x + shatters Silence Dome
 	if kind == Kind.MYSTIC and amt > 0.0:
-		var hit_lantern: bool = is_crit or (hit_pos != Vector3.ZERO and hit_pos.y >= global_position.y + 1.35)
+		var on_exposed_core: bool = damage_parts != null and damage_parts.is_point_exposed_core(hit_pos)
+		var front_or_high: bool = hit_pos == Vector3.ZERO or (hit_pos.y >= global_position.y + 1.35 and _flat(hit_pos - global_position).dot(_fwd()) >= -0.15)
+		var hit_lantern: bool = (is_crit and not on_exposed_core) or (front_or_high and not on_exposed_core)
 		if hit_lantern:
 			amt *= mystic_lantern_weakpoint_mult
-			if _dome_left > 0.0 and _is_authority_host():
-				_dome_left = 0.0
-				_set_dome(false)
-				st = maxf(st, mystic_lantern_shatter_stun)
-				_emit_popup(global_position + Vector3(0.0, 2.8, 0.0), "LANTERN SHATTERED!", Color(0.55, 0.95, 1.0))
+		if (hit_lantern or on_exposed_core) and _dome_left > 0.0 and _is_authority_host():
+			_dome_left = 0.0
+			_set_dome(false)
+			st = maxf(st, mystic_lantern_shatter_stun)
+			_emit_popup(global_position + Vector3(0.0, 2.8, 0.0), "LANTERN SHATTERED!", Color(0.55, 0.95, 1.0))
 
 	# Archdemon exposed chest reactor after Dive-Slam or Parry
 	if kind == Kind.ARCHDEMON:
@@ -254,17 +256,25 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 	if kind == Kind.GOLIATH and _attack == "fault" and (ai == AI.TELEGRAPH or ai == AI.ATTACK):
 		st = 0.0
 
-	# Stone-Skin Ward absorbs damage before HP
+	# Stone-Skin Ward absorbs damage before HP (scaled by head crit / exposed core multiplier!)
 	if stone_ward > 0.0 and amt > 0.0:
-		var absorbed: float = minf(stone_ward, amt)
+		var ward_mult: float = 1.0
+		if damage_parts != null and damage_parts.is_point_exposed_core(hit_pos):
+			var c_idx: int = damage_parts.find_exposed_core_index(hit_pos)
+			if c_idx >= 0:
+				ward_mult = float(damage_parts.get_part_spec_summary(c_idx).get("crit_mult", EnemyDamageParts.CRIT_BASE_MULT))
+		elif is_crit:
+			ward_mult = EnemyDamageParts.CRIT_BASE_MULT
+		var eff_ward_dmg: float = amt * ward_mult
+		var absorbed: float = minf(stone_ward, eff_ward_dmg)
 		stone_ward = maxf(0.0, stone_ward - absorbed)
-		amt = maxf(0.0, amt - absorbed)
+		amt = maxf(0.0, (eff_ward_dmg - absorbed) / maxf(1.0, ward_mult))
 		if stone_ward <= 0.01:
 			stone_ward = 0.0
 			_set_ward_vis(false)
 			_emit_popup(global_position + Vector3(0.0, BODY_HEIGHT[kind] + 0.4, 0.0), "WARD BROKEN!", Color(0.5, 0.9, 1.0))
 		if amt <= 0.01:
-			super.take_damage(0.0, impulse * 0.2, false, 0.0, hit_pos, attacker_peer)
+			super.take_damage(0.0, impulse * 0.2, false, st, hit_pos, attacker_peer)
 			return
 
 	super.take_damage(amt, impulse, is_crit, st, hit_pos, attacker_peer)

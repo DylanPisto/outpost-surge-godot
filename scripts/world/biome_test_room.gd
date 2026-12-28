@@ -214,8 +214,10 @@ func spawn_adds(k: int, count: int, near: Vector3) -> void:
 			var ang: float = TAU * float(i) / float(allow) + randf() * 0.35
 			pos = near + Vector3(cos(ang), 0.0, sin(ang)) * 6.0
 		var rel: Vector3 = pos - global_position
-		rel.x = clampf(rel.x, -16.0, 16.0)
-		rel.z = clampf(rel.z, -16.0, 16.0)
+		var half_z: float = maxf(6.0, room_width * 0.5 - 2.0)
+		var half_x: float = maxf(8.0, room_depth * 0.5 - 2.0)
+		rel.x = clampf(rel.x, -half_x, half_x)
+		rel.z = clampf(rel.z, -half_z, half_z)
 		pos = global_position + Vector3(rel.x, 0.05, rel.z)
 		if multiplayer.has_multiplayer_peer():
 			_spawn_rpc.rpc(k, nm, pos)
@@ -225,10 +227,15 @@ func spawn_adds(k: int, count: int, near: Vector3) -> void:
 func clear_room() -> void:
 	if not _is_server_or_solo():
 		return
-	for c: Node in enemies.get_children():
-		var e: FoundryEnemy = c as FoundryEnemy
-		if e != null and not e.is_dead():
-			e.take_damage(1.0e9, Vector3.ZERO, false, 0.0, Vector3.ZERO, 0)
-		elif c is ResinSnare or c is WaxSlick or c is EnemyOrb or c is CSGBox3D:
-			c.queue_free()
+	if multiplayer.has_multiplayer_peer():
+		_clear_room_rpc.rpc()
+	else:
+		_clear_room_rpc()
+
+@rpc("authority", "call_local", "reliable")
+func _clear_room_rpc() -> void:
+	if enemies != null:
+		for c: Node in enemies.get_children():
+			if c != null and is_instance_valid(c):
+				c.queue_free()
 	_live.clear()

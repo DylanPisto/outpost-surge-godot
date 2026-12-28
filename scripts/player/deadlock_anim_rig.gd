@@ -121,6 +121,7 @@ var _wall_kick_roll: float = 0.0
 
 # Turn-in-place hip lag (radians relative to player root facing)
 var _idle_hip_lag: float = 0.0
+var _hip_stepping: bool = false
 var _prev_root_yaw: float = 0.0
 var _has_prev_yaw: bool = false
 
@@ -310,8 +311,8 @@ func get_air_dash_pitch() -> float:
 	if _air_dash_t <= 0.001:
 		return 0.0
 	var env: float = sin(clampf(_air_dash_t / _air_dash_dur, 0.0, 1.0) * PI)
-	# Forward air-dash (-Z) dives forward; backward air-dash (+Z) arches back cleanly
-	return clampf(-_air_dash_local_dir.z * 0.32 * env, -0.34, 0.34)
+	# Godot +X rotation tilts -Z UP (backward); negative X tilts -Z DOWN (forward dive)
+	return clampf(_air_dash_local_dir.z * 0.32 * env, -0.34, 0.34)
 
 func trigger_melee() -> void:
 	_melee_active = true
@@ -344,16 +345,21 @@ func compute_idle_hip_lag(root_yaw: float, delta: float, is_idle: bool, lock_now
 	var dyaw: float = wrapf(root_yaw - _prev_root_yaw, -PI, PI)
 	_prev_root_yaw = root_yaw
 	if not is_idle or lock_now or _recent_fire_t > 0.0 or _melee_active:
+		_hip_stepping = false
 		_idle_hip_lag = lerpf(_idle_hip_lag, 0.0, 1.0 - exp(-15.0 * delta))
 		return _idle_hip_lag
-	# Hips hold planted while upper body turns first; catch up smoothly past +/-46 deg
+	# Deadlock Turn-in-Place: hips stay planted inside +/-48 deg deadzone while head/spine lead;
+	# once past 48 deg, hips initiate a clean weighted catch-up step to 0 deg!
 	_idle_hip_lag = wrapf(_idle_hip_lag - dyaw, -PI, PI)
-	var max_lag: float = deg_to_rad(46.0)
+	var max_lag: float = deg_to_rad(48.0)
 	if absf(_idle_hip_lag) > max_lag:
-		var catch_rate: float = 9.0 if _hero_id == 0 else 13.5
-		_idle_hip_lag = lerpf(_idle_hip_lag, clampf(_idle_hip_lag, -max_lag * 0.35, max_lag * 0.35), 1.0 - exp(-catch_rate * delta))
-	else:
-		_idle_hip_lag = lerpf(_idle_hip_lag, 0.0, 1.0 - exp(-2.2 * delta))
+		_hip_stepping = true
+	if _hip_stepping:
+		var catch_rate: float = 9.5 if _hero_id == 0 else 14.0
+		_idle_hip_lag = lerpf(_idle_hip_lag, 0.0, 1.0 - exp(-catch_rate * delta))
+		if absf(_idle_hip_lag) < deg_to_rad(2.5):
+			_idle_hip_lag = 0.0
+			_hip_stepping = false
 	return _idle_hip_lag
 
 func restore_pre_overlay() -> void:
@@ -479,14 +485,13 @@ func apply_overlays(
 
 	if is_parrying and not _was_parrying:
 		_parry_t = 0.0
-		notify_transition(0.055)
 	elif not is_parrying and _was_parrying:
 		notify_transition(0.065)
 	_was_parrying = is_parrying
 	if is_parrying:
 		_parry_t = minf(_parry_t + dt, 0.22)
 	var target_parry: float = 1.0 if is_parrying else 0.0
-	_parry_blend = lerpf(_parry_blend, target_parry, 1.0 - exp(-(18.0 if is_parrying else 14.0) * dt))
+	_parry_blend = lerpf(_parry_blend, target_parry, 1.0 - exp(-(55.0 if is_parrying else 14.0) * dt))
 	if _parry_blend > 0.01 and _clip_tracks.has("parry"):
 		_sample_clip_overlay("parry", _parry_t, _parry_blend, false)
 
@@ -556,7 +561,7 @@ func apply_overlays(
 	if is_mantling or is_charging or is_slamming or is_tempest:
 		yaw_counter_weight = 0.0
 	elif is_sliding:
-		yaw_counter_weight = 0.98
+		yaw_counter_weight = 1.0
 	elif active_anim == "fly":
 		yaw_counter_weight = 0.85
 	else:
@@ -571,18 +576,23 @@ func apply_overlays(
 	_smoothed_aim_pitch = lerpf(_smoothed_aim_pitch, target_aim_pitch, aim_alpha)
 
 	var chest_kick: float = _recoil_chest * (0.14 if _hero_id == 0 else (0.11 if _hero_id == 2 else 0.05))
-	_rotate_bone(_b_spine_01, Basis(skel_right, _smoothed_aim_pitch * 0.22 + chest_kick * 0.35) * Basis(skel_up, _smoothed_aim_yaw * 0.26))
-	_rotate_bone(_b_spine_02, Basis(skel_right, _smoothed_aim_pitch * 0.34 + chest_kick * 0.65) * Basis(skel_up, _smoothed_aim_yaw * 0.38))
-	_rotate_bone(_b_neck, Basis(skel_right, _smoothed_aim_pitch * 0.18) * Basis(skel_up, _smoothed_aim_yaw * 0.16))
+	var w_s1: float = 0.40 if is_sliding else 0.26
+	var w_s2: float = 0.48 if is_sliding else 0.38
+	var w_nk: float = 0.06 if is_sliding else 0.16
+	var w_hd: float = 0.06 if is_sliding else 0.20
+	_rotate_bone(_b_spine_01, Basis(skel_right, _smoothed_aim_pitch * 0.22 + chest_kick * 0.35) * Basis(skel_up, _smoothed_aim_yaw * w_s1))
+	_rotate_bone(_b_spine_02, Basis(skel_right, _smoothed_aim_pitch * 0.34 + chest_kick * 0.65) * Basis(skel_up, _smoothed_aim_yaw * w_s2))
+	_rotate_bone(_b_neck, Basis(skel_right, _smoothed_aim_pitch * 0.18) * Basis(skel_up, _smoothed_aim_yaw * w_nk))
 	var head_roll: float = clampf(-mouse_turn * 0.075, -0.09, 0.09)
-	_rotate_bone(_b_head, Basis(skel_fwd, head_roll) * Basis(skel_right, _smoothed_aim_pitch * 0.26) * Basis(skel_up, _smoothed_aim_yaw * 0.20))
+	_rotate_bone(_b_head, Basis(skel_fwd, head_roll) * Basis(skel_right, _smoothed_aim_pitch * 0.26) * Basis(skel_up, _smoothed_aim_yaw * w_hd))
 
 	# Live weapon-arm pitch tracking + mouse-flick weapon sway + heavy LMG chassis weight + stride rhythm
 	if not suppress_aim_arms:
 		var bob_amp: float = (0.022 if _hero_id == 0 else (0.016 if _hero_id == 1 else 0.024)) * clampf(horiz_spd / 8.0, 0.0, 1.0)
 		var stride_bob: float = sin(_stride_bob_phase) * bob_amp
 		var arm_pitch: float = _smoothed_aim_pitch * 0.34 + _weapon_sway_pitch + stride_bob
-		var arm_yaw: float = _weapon_sway_yaw
+		var slide_arm_trim: float = (_smoothed_aim_yaw * 0.10) if is_sliding else 0.0
+		var arm_yaw: float = _weapon_sway_yaw + slide_arm_trim
 		if _hero_id == 2:
 			# Aegis heavy LMG: subtle downward barrel heft + controllable sustained fire muzzle climb + left support brace
 			var lmg_heft_dip: float = -0.045 * clampf(absf(_weapon_sway_yaw) * 4.0, 0.0, 1.0)
@@ -710,7 +720,7 @@ func _update_cloth_springs(dt: float, local_vel: Vector3, vertical_vel: float, m
 	var right_spd: float = local_vel.x
 	var fall_lift: float = clampf(-vertical_vel * 0.055, -0.18, 0.55)
 	var target_pitch: float = clampf(fwd_spd * 0.048 + fall_lift + (0.28 if is_sliding else 0.0) + (0.45 if is_tempest else 0.0), -0.35, 0.95)
-	var target_roll: float = clampf(-right_spd * 0.045 - mouse_turn * 0.22 + (0.35 if is_tempest else 0.0), -0.65, 0.65)
+	var target_roll: float = clampf(-right_spd * 0.045 - mouse_turn * 0.34 + (0.35 if is_tempest else 0.0), -0.68, 0.68)
 
 	_cloth_pitch_v += (target_pitch - _cloth_pitch) * 42.0 * dt
 	_cloth_pitch_v *= exp(-9.0 * dt)

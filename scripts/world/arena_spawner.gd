@@ -189,12 +189,16 @@ func _spawn_squad(squad: Dictionary, tier: int, hp: float, dmg: float) -> void:
 	list.shuffle()
 	var ring_i: int = 0
 	for k: int in list:
+		if state != RunState.ACTIVE:
+			break
 		var ang: float = TAU * (float(ring_i) / float(maxi(1, list.size()))) + randf() * 0.4
 		ring_i += 1
 		var is_boss_kind: bool = k == FoundryEnemy.Kind.WEAVER or k == FoundryEnemy.Kind.FABRICATOR or k == FoundryEnemy.Kind.ARCHDEMON
 		var pos: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * (arena_radius * (0.55 if is_boss_kind else 0.9))
 		_spawn_enemy(k, pos, hp, dmg)
 		await get_tree().create_timer(spawn_stagger).timeout
+		if state != RunState.ACTIVE:
+			break
 	_spawning = false
 
 func spawn_adds(k: int, count: int, near: Vector3) -> void:
