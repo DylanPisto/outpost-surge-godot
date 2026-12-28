@@ -129,6 +129,8 @@ func _cloak_rpc(on: bool) -> void:
 		mi.transparency = 0.82 if on else 0.0
 	if damage_parts != null:
 		damage_parts.set_cloaked(on)
+	if gait_rig != null:
+		gait_rig.set_cloaked(on)
 
 @rpc("authority", "call_local", "reliable")
 func _beam_rpc(on: bool) -> void:

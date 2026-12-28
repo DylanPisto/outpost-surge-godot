@@ -183,6 +183,7 @@ var _quake_front: float = 0.0
 var _flame_hit_cd: Dictionary = {}
 var _summon_cd: float = 0.0
 var damage_parts: EnemyDamageParts = null
+var gait_rig: EnemyGaitRig = null
 var _elem_hit_fx_cd: float = 0.0
 var _core_fx_cd: float = 0.0
 var _visual_top_y: float = 0.0
@@ -245,6 +246,8 @@ func _build_capsule() -> void:
 				if _anim.has_animation(clip_name):
 					_anim.get_animation(clip_name).loop_mode = Animation.LOOP_LINEAR
 		_fit_model()
+		gait_rig = EnemyGaitRig.new()
+		gait_rig.setup(kind, rad, MOVE_SPEED[kind], _visual, _find_skeleton(_visual), _anim)
 
 	damage_parts = EnemyDamageParts.new()
 	damage_parts.name = "DamageParts"
@@ -419,9 +422,10 @@ func _play_clip_rpc(clip: String, speed: float) -> void:
 		collision_layer = 0
 		if _hp_label != null:
 			_hp_label.visible = false
-	if _anim == null or not _anim.has_animation(clip):
-		return
-	_anim.play(clip, 0.12, speed)
+	if _anim != null and _anim.has_animation(clip):
+		_anim.play(clip, 0.12, speed)
+	if gait_rig != null:
+		gait_rig.on_clip_changed(clip, speed)
 
 @rpc("authority", "call_local", "reliable")
 func _tele_light_rpc(on: bool, col: Color) -> void:
@@ -600,9 +604,11 @@ func _process(delta: float) -> void:
 		_elem_hit_fx_cd = maxf(0.0, _elem_hit_fx_cd - delta)
 	if _core_fx_cd > 0.0:
 		_core_fx_cd = maxf(0.0, _core_fx_cd - delta)
+	var fy: float = _get_floor_y_at(global_position)
 	if damage_parts != null:
-		var fy: float = _get_floor_y_at(global_position)
 		damage_parts.tick(delta, health / maxf(1.0, max_health), get_parent(), fy)
+	if gait_rig != null:
+		gait_rig.update(delta, self, fy, ai == AI.DEAD, ai == AI.ATTACK)
 	if _mode_ring != null and _mode_ring.visible:
 		if ai == AI.DEAD:
 			_mode_ring.visible = false
