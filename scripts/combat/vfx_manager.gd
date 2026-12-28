@@ -235,3 +235,41 @@ static func spawn_purple_gas_puff(parent: Node, pos: Vector3, drift_vel: Vector3
 	tw.tween_property(mi, "scale", Vector3.ONE * r1, life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	tw.tween_property(mat, "albedo_color:a", 0.0, life)
 	tw.chain().tween_callback(mi.queue_free)
+
+static func spawn_shotgun_blast_fx(parent: Node, pos: Vector3, dir: Vector3, color: Color) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var d: Vector3 = dir.normalized() if dir.length_squared() > 0.001 else Vector3.FORWARD
+	var up_vec: Vector3 = Vector3.UP if absf(d.y) < 0.96 else Vector3.RIGHT
+
+	# Explosive fiery muzzle flash + expanding concussive shockwave ring
+	spawn_burst(parent, pos + d * 0.12, Color(1.0, 0.90, 0.65), 0.16, 0.62, 0.09)
+	spawn_burst(parent, pos + d * 0.24, color, 0.20, 0.85, 0.14)
+
+	var ring: MeshInstance3D = MeshInstance3D.new()
+	var torus: TorusMesh = TorusMesh.new()
+	torus.inner_radius = 0.18
+	torus.outer_radius = 0.26
+	torus.rings = 16
+	torus.ring_segments = 8
+	ring.mesh = torus
+	var rmat: StandardMaterial3D = StandardMaterial3D.new()
+	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.albedo_color = Color(1.0, 0.66, 0.22, 0.92)
+	rmat.emission_enabled = true
+	rmat.emission = Color(1.0, 0.56, 0.14)
+	rmat.emission_energy_multiplier = 3.0
+	ring.material_override = rmat
+	ring.position = pos + d * 0.22
+	parent.add_child(ring)
+	ring.look_at(ring.position + d, up_vec)
+	ring.rotate_object_local(Vector3.RIGHT, PI * 0.5)
+	ring.scale = Vector3.ONE * 0.45
+
+	var tw: Tween = parent.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(ring, "scale", Vector3.ONE * 2.1, 0.14).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(ring, "position", pos + d * 0.95, 0.14)
+	tw.tween_property(rmat, "albedo_color:a", 0.0, 0.14)
+	tw.chain().tween_callback(ring.queue_free)

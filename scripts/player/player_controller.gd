@@ -381,6 +381,7 @@ var _last_callout: String = ""
 var _loaded_hero_id: int = -1
 var _anim_player: AnimationPlayer = null
 var _skeleton: Skeleton3D = null
+var _tank_gear: TankGear = TankGear.new()
 var _bone_spine_01: int = -1
 var _bone_spine_02: int = -1
 var _bone_neck: int = -1
@@ -642,6 +643,9 @@ func _rebuild_hero_model() -> void:
 								anim_res.loop_mode = Animation.LOOP_LINEAR
 					_cache_block_upper_body_pose()
 				_anim_rig.bind(_skeleton, _anim_player, hero_id)
+				_tank_gear.detach()
+				if hero_id == 0 and _skeleton != null:
+					_tank_gear.attach(_skeleton, self)
 				return
 
 	var mi: MeshInstance3D = MeshInstance3D.new()
@@ -956,7 +960,7 @@ func _process(delta: float) -> void:
 
 	_update_visual_rig(delta)
 
-	block_barrier.visible = is_blocking or is_bulldozer_charging
+	block_barrier.visible = (is_blocking or is_bulldozer_charging) and not _tank_gear.is_attached()
 	parry_aura.visible = parry_window_left > 0.0
 	if parry_aura.visible:
 		parry_aura.rotate_z(delta * 10.0)
@@ -983,6 +987,8 @@ func _process(delta: float) -> void:
 			_exhaust_mat.emission_energy_multiplier = 3.2 if (is_enraged or is_bullet_tempest) else 2.2
 
 	_update_hero_animation(delta)
+	if hero_id == 0 and _tank_gear.is_attached():
+		_tank_gear.update_gear(delta, is_blocking, is_bulldozer_charging, shield_meter / maxf(1.0, shield_meter_max))
 
 func _update_visual_rig(delta: float) -> void:
 	_smoothed_mouse_turn = lerpf(_smoothed_mouse_turn, _mouse_turn_impulse, 1.0 - exp(-18.0 * delta))
@@ -2378,6 +2384,10 @@ func _start_reload() -> void:
 	reload_left = float(hero["reload"])
 
 func get_weapon_muzzle_pos(use_left: bool) -> Vector3:
+	if hero_id == 0 and not use_left and _tank_gear.is_attached():
+		var tip: Vector3 = _tank_gear.get_muzzle_world_pos()
+		if tip != Vector3.ZERO:
+			return tip
 	if _skeleton != null and is_instance_valid(_skeleton):
 		var w_name: String = "weapon_L" if use_left else "weapon_R"
 		var h_name: String = "hand_L" if use_left else "hand_R"
@@ -2407,9 +2417,11 @@ func _fire_weapon() -> void:
 	var venom_active: bool = (hero_id == 2 and venom_overdrive_left > 0.0)
 	var rate_mult: float = (1.0 + venom_fire_rate_bonus) if venom_active else (1.18 if ult_or_venom_gas else 1.0)
 	shot_cd = float(hero["fire_interval"]) / rate_mult
-	var kick_pitch: float = 0.028 if hero_id == 0 else (0.015 if hero_id == 2 else 0.009)
-	_recoil_pitch = minf(0.11, _recoil_pitch + kick_pitch)
-	_shake_amt = maxf(_shake_amt, 0.12 if hero_id == 0 else (0.068 if hero_id == 2 else 0.042))
+	var kick_pitch: float = 0.048 if hero_id == 0 else (0.015 if hero_id == 2 else 0.009)
+	_recoil_pitch = minf(0.14, _recoil_pitch + kick_pitch)
+	_shake_amt = maxf(_shake_amt, 0.20 if hero_id == 0 else (0.068 if hero_id == 2 else 0.042))
+	if hero_id == 0:
+		_fov_pulse = maxf(_fov_pulse, 3.2)
 
 	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	var cam_from: Vector3 = camera.global_position
@@ -2441,7 +2453,8 @@ func _fire_weapon() -> void:
 			var hit: Dictionary = space.intersect_ray(q)
 			if not hit.is_empty():
 				end_pt = hit["position"] as Vector3
-			VfxManager.spawn_tracer(get_parent(), muzzle, end_pt, hero_col, 0.04, 0.075)
+				VfxManager.spawn_burst(get_parent(), end_pt, hero_col, 0.10, 0.42, 0.11)
+			VfxManager.spawn_tracer(get_parent(), muzzle, end_pt, hero_col, 0.056, 0.095)
 
 	if hero_id == 1:
 		# Dual crossbows: alternate exact weapon_L / weapon_R bone muzzles, physical 55 m/s energy darts + dart tracers
@@ -2481,8 +2494,10 @@ func _fire_weapon() -> void:
 				_spawn_combat_projectile(lmg_muzzle, lmg_dir, proj_spd, float(hero["dmg"]) * run_dmg_mult, p_col, my_peer, ult_or_venom_gas, 0.0, p_style)
 			_server_fire_projectile_rpc.rpc_id(1, lmg_muzzle, lmg_dir, proj_spd, hero_id, ult_or_venom_gas, p_style)
 	else:
+		# Vanguard Axe-Shotgun: concussive twin-bore blast + pump-action rack!
 		_anim_rig.trigger_recoil(false)
-		VfxManager.spawn_muzzle_flash(get_parent(), muzzle, base_dir, hero_col, 1.25)
+		_tank_gear.trigger_shot_pump()
+		VfxManager.spawn_shotgun_blast_fx(get_parent(), muzzle, base_dir, hero_col)
 		if multiplayer.has_multiplayer_peer():
 			_server_fire_weapon_rpc.rpc_id(1, muzzle, dirs, hero_id)
 		else:
@@ -2560,7 +2575,7 @@ func _server_fire_weapon_rpc(muzzle: Vector3, dirs: PackedVector3Array, fired_he
 			var col: Object = hit.get("collider")
 			if col != null and col.has_method("take_damage"):
 				var is_crit: bool = col.has_method("is_point_crit") and bool(col.call("is_point_crit", end_pt))
-				col.call("take_damage", dmg, spread_dir * (3.5 if fired_hero_id == 0 else 1.0), is_crit, 0.0, end_pt, sender_id)
+				col.call("take_damage", dmg, spread_dir * (6.5 if fired_hero_id == 0 else 1.0), is_crit, 0.0, end_pt, sender_id)
 				any_hit = true
 				if is_crit:
 					any_crit = true
@@ -2576,16 +2591,25 @@ func _server_fire_weapon_rpc(muzzle: Vector3, dirs: PackedVector3Array, fired_he
 
 @rpc("authority", "call_local", "reliable")
 func _client_hit_confirm_rpc(is_crit: bool) -> void:
-	_hitmarker_timer = 0.14
+	_hitmarker_timer = 0.16
 	if is_crit:
-		_crit_hitmarker_timer = 0.20
+		_crit_hitmarker_timer = 0.22
+	if hero_id == 0:
+		# Visceral 35ms hitstop & extra rumble when Vanguard's Axe-Shotgun connects!
+		_hitstop_left = maxf(_hitstop_left, 0.035)
+		_shake_amt = maxf(_shake_amt, 0.24)
 
 @rpc("authority", "call_remote", "unreliable")
 func _client_remote_tracers_rpc(muzzle: Vector3, end_pts: PackedVector3Array, col: Color, shooter_id: int) -> void:
 	if multiplayer.get_unique_id() == shooter_id:
 		return
+	_anim_rig.trigger_recoil(false)
+	_tank_gear.trigger_shot_pump()
+	if end_pts.size() > 0:
+		VfxManager.spawn_shotgun_blast_fx(get_parent(), muzzle, (end_pts[0] - muzzle).normalized(), col)
 	for pt: Vector3 in end_pts:
-		VfxManager.spawn_tracer(get_parent(), muzzle, pt, col, 0.04, 0.075)
+		VfxManager.spawn_tracer(get_parent(), muzzle, pt, col, 0.054, 0.09)
+		VfxManager.spawn_burst(get_parent(), pt, col, 0.10, 0.40, 0.11)
 
 @rpc("any_peer", "call_local", "reliable")
 func _server_start_parry_rpc() -> void:
@@ -2684,6 +2708,7 @@ func receive_hit(amount: float, attacker: Node = null, src_pos: Vector3 = Vector
 				_client_callout_rpc.rpc_id(owner_peer, blk_msg)
 			else:
 				_client_callout_rpc(blk_msg)
+			_tank_gear.trigger_shield_hit()
 			VfxManager.spawn_burst(get_parent(), global_position + fwd * 0.8 + Vector3(0.0, 1.05, 0.0), Color(0.45, 0.88, 1.0), 0.25, 1.5, 0.22)
 			if amount <= 0.01:
 				return "blocked"

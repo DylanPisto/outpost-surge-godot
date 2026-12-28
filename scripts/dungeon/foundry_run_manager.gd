@@ -510,7 +510,7 @@ func _tick_molten_hazards(delta: float) -> void:
 			var pid: int = p.get_instance_id()
 			if float(_molten_tick_cd.get(pid, 0.0)) <= 0.0:
 				_molten_tick_cd[pid] = 0.65
-				p.take_damage(8.0, Vector3.UP * 4.5, false, 0.0, p.global_position, 0)
+				p.receive_hit(8.0, null, p.global_position, false, true)
 
 func _mark_room_cleared(spawn_boons: bool) -> void:
 	if multiplayer.has_multiplayer_peer():

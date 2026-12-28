@@ -101,6 +101,8 @@ var _recoil_chest: float = 0.0
 var _recent_fire_t: float = 0.0
 var _lmg_fire_heat: float = 0.0
 var _lmg_chug_phase: float = 0.0
+var _shotgun_pump_t: float = 0.0
+var _shield_hold_blend: float = 0.0
 
 var _air_dash_t: float = 0.0
 var _air_dash_dur: float = 0.30
@@ -233,6 +235,8 @@ func _reset_state() -> void:
 	_recent_fire_t = 0.0
 	_lmg_fire_heat = 0.0
 	_lmg_chug_phase = 0.0
+	_shotgun_pump_t = 0.0
+	_shield_hold_blend = 0.0
 	_air_dash_t = 0.0
 	_air_dash_local_dir = Vector3.FORWARD
 	_land_comp = 0.0
@@ -278,9 +282,10 @@ func notify_transition(half_life_sec: float = 0.065) -> void:
 func trigger_recoil(use_left_hand: bool) -> void:
 	_recent_fire_t = 0.62
 	if _hero_id == 0:
-		# Abrams heavy shotgun: big right-arm + chest kick
-		_recoil_r = minf(1.35, _recoil_r + 1.0)
-		_recoil_chest = minf(1.0, _recoil_chest + 0.85)
+		# Vanguard Axe-Shotgun: brutal twin-bore kickback + chest slam + pump-rack cycle
+		_recoil_r = minf(1.65, _recoil_r + 1.35)
+		_recoil_chest = minf(1.15, _recoil_chest + 1.05)
+		_shotgun_pump_t = 0.44
 	elif _hero_id == 1:
 		# Phantom dual crossbows: crisp alternating L / R dart-gun bolt snap
 		if use_left_hand:
@@ -398,12 +403,15 @@ func apply_overlays(
 	_aim_time += dt
 	_recent_fire_t = maxf(0.0, _recent_fire_t - dt)
 	_air_dash_t = maxf(0.0, _air_dash_t - dt)
+	_shotgun_pump_t = maxf(0.0, _shotgun_pump_t - dt)
 	_wall_kick_roll = lerpf(_wall_kick_roll, 0.0, 1.0 - exp(-10.0 * dt))
-	var rec_decay: float = 12.0 if _hero_id == 0 else (22.0 if _hero_id == 1 else 13.5)
+	var rec_decay: float = 10.5 if _hero_id == 0 else (22.0 if _hero_id == 1 else 13.5)
 	_recoil_l = lerpf(_recoil_l, 0.0, 1.0 - exp(-rec_decay * dt))
 	_recoil_r = lerpf(_recoil_r, 0.0, 1.0 - exp(-rec_decay * dt))
-	_recoil_chest = lerpf(_recoil_chest, 0.0, 1.0 - exp(-12.5 * dt))
+	_recoil_chest = lerpf(_recoil_chest, 0.0, 1.0 - exp(-11.5 * dt))
 	_lmg_fire_heat = lerpf(_lmg_fire_heat, 0.0, 1.0 - exp(-3.8 * dt))
+	var want_shield_hold: float = 1.0 if (_hero_id == 0 and (is_blocking or is_charging)) else 0.0
+	_shield_hold_blend = lerpf(_shield_hold_blend, want_shield_hold, 1.0 - exp(-(20.0 if want_shield_hold > 0.5 else 14.0) * dt))
 
 	# Running-land compression spring
 	if _land_comp > 0.001 or absf(_land_comp_v) > 0.001:
@@ -593,15 +601,15 @@ func apply_overlays(
 
 	# 6. Per-shot weapon recoil impulses on arms, hands, AND physical gun bones (weapon_L / weapon_R)
 	if _recoil_r > 0.005:
-		var rk: float = _recoil_r * (0.34 if _hero_id == 0 else (0.30 if _hero_id == 2 else 0.26))
-		_rotate_bone(_b_uarm_r, Basis(skel_right, rk * 0.55) * Basis(skel_up, -rk * 0.18))
-		_rotate_bone(_b_larm_r, Basis(skel_right, rk * 0.78))
-		_rotate_bone(_b_hand_r, Basis(skel_right, rk * 0.50))
+		var rk: float = _recoil_r * (0.40 if _hero_id == 0 else (0.30 if _hero_id == 2 else 0.26))
+		_rotate_bone(_b_uarm_r, Basis(skel_right, rk * 0.58) * Basis(skel_up, -rk * 0.18))
+		_rotate_bone(_b_larm_r, Basis(skel_right, rk * 0.80))
+		_rotate_bone(_b_hand_r, Basis(skel_right, rk * 0.52))
 		if _b_weap_r >= 0:
-			var kick_pitch: float = rk * (0.65 if _hero_id == 1 else (0.72 if _hero_id == 2 else 0.55))
-			var kick_roll: float = (sin(_lmg_chug_phase) * 0.14 * _recoil_r) if _hero_id == 2 else (-rk * 0.14)
+			var kick_pitch: float = rk * (0.78 if _hero_id == 0 else (0.65 if _hero_id == 1 else 0.72))
+			var kick_roll: float = (sin(_lmg_chug_phase) * 0.14 * _recoil_r) if _hero_id == 2 else (-rk * 0.16)
 			_rotate_bone(_b_weap_r, Basis(skel_right, kick_pitch) * Basis(skel_fwd, kick_roll))
-			var slide_back: float = (0.115 if _hero_id == 2 else 0.085) * clampf(_recoil_r, 0.0, 1.4)
+			var slide_back: float = (0.145 if _hero_id == 0 else (0.115 if _hero_id == 2 else 0.085)) * clampf(_recoil_r, 0.0, 1.55)
 			_offset_bone_world_dir(_b_weap_r, _base_weap_r_pos, -skel_fwd * slide_back)
 	if _recoil_l > 0.005:
 		var lk: float = _recoil_l * 0.26
@@ -611,6 +619,28 @@ func apply_overlays(
 		if _b_weap_l >= 0:
 			_rotate_bone(_b_weap_l, Basis(skel_right, lk * 0.65) * Basis(skel_fwd, lk * 0.14))
 			_offset_bone_world_dir(_b_weap_l, _base_weap_l_pos, -skel_fwd * (0.085 * clampf(_recoil_l, 0.0, 1.35)))
+
+	# 6b. Vanguard Axe-Shotgun pump-rack motion, Holdable Energy Shield arm brace, and Battle-Axe melee cleave
+	if _hero_id == 0:
+		if _shotgun_pump_t > 0.04 and _shotgun_pump_t < 0.34 and not is_blocking:
+			var p_frac: float = clampf((0.34 - _shotgun_pump_t) / 0.30, 0.0, 1.0)
+			var p_env: float = sin(p_frac * PI)
+			# Crisp barrel dip + left hand racks the forend cleanly!
+			_rotate_bone(_b_uarm_r, Basis(skel_right, -0.14 * p_env) * Basis(skel_fwd, 0.10 * p_env))
+			_rotate_bone(_b_weap_r, Basis(skel_right, -0.16 * p_env))
+			_rotate_bone(_b_uarm_l, Basis(skel_up, -0.22 * p_env) * Basis(skel_right, 0.12 * p_env))
+			_rotate_bone(_b_larm_l, Basis(skel_right, -0.24 * p_env))
+		if _shield_hold_blend > 0.01:
+			# Left arm braces forward-center holding the deployed hard-light Energy Shield wall; right holds Axe-Shotgun ready
+			var sb: float = _shield_hold_blend
+			_rotate_bone(_b_uarm_l, Basis(skel_right, 0.34 * sb) * Basis(skel_up, -0.32 * sb))
+			_rotate_bone(_b_larm_l, Basis(skel_up, -0.45 * sb) * Basis(skel_fwd, 0.22 * sb))
+			_rotate_bone(_b_uarm_r, Basis(skel_up, 0.16 * sb) * Basis(skel_right, -0.10 * sb))
+		if _melee_active and _b_weap_r >= 0:
+			# Heavy battle-axe cleave arc on weapon_R during melee swing!
+			var m_env: float = _envelope(_melee_t, _melee_dur, 0.06, 0.12)
+			var swing: float = sin(clampf(_melee_t / maxf(0.1, _melee_dur), 0.0, 1.0) * PI * 1.25)
+			_rotate_bone(_b_weap_r, Basis(skel_right, -0.55 * swing * m_env) * Basis(skel_fwd, -0.42 * m_env))
 
 	# 7. Secondary cloth / cloak / tabard / coat spring follow-through
 	_update_cloth_springs(dt, local_vel, vertical_vel, mouse_turn, skel_right, skel_fwd, is_sliding, is_tempest)
