@@ -200,9 +200,31 @@ func _spawn_squad(squad: Dictionary, tier: int, hp: float, dmg: float) -> void:
 func spawn_adds(k: int, count: int, near: Vector3) -> void:
 	if not _is_server_or_solo():
 		return
-	for i: int in range(count):
-		var ang: float = randf() * TAU
-		_spawn_enemy(k, near + Vector3(cos(ang), 0.0, sin(ang)) * 5.0, 1.0 + hp_growth_per_wave * float(wave - 1), 1.0 + dmg_growth_per_wave * float(wave - 1))
+	var live_adds: int = 0
+	for c: Node in enemies.get_children():
+		var e: FoundryEnemy = c as FoundryEnemy
+		if e != null and not e.is_dead() and not e.is_boss():
+			live_adds += 1
+	var allow: int = mini(count, maxi(0, 4 - live_adds))
+	if allow <= 0:
+		return
+	var add_hp: float = (1.0 + hp_growth_per_wave * float(wave - 1)) * 0.60
+	var add_dmg: float = 1.0 + dmg_growth_per_wave * float(wave - 1)
+	for i: int in range(allow):
+		var target_pos: Vector3 = near
+		if count > 1:
+			var ang: float = TAU * float(i) / float(allow) + randf() * 0.35
+			target_pos = near + Vector3(cos(ang), 0.0, sin(ang)) * 6.5
+		# Keep tactical adds cleanly inside arena bounds
+		var rel: Vector3 = target_pos - global_position
+		var flat_len: float = Vector2(rel.x, rel.z).length()
+		var max_r: float = maxf(6.0, arena_radius - 2.2)
+		if flat_len > max_r:
+			var sc: float = max_r / flat_len
+			target_pos.x = global_position.x + rel.x * sc
+			target_pos.z = global_position.z + rel.z * sc
+		target_pos.y = global_position.y + 0.05
+		_spawn_enemy(k, target_pos, add_hp, add_dmg)
 
 func _spawn_enemy(k: int, pos: Vector3, hp: float, dmg: float) -> void:
 	_enemy_seq += 1

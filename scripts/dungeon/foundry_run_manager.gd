@@ -406,7 +406,7 @@ func _build_foundry_squad(ntype: int, fl: int) -> Array[int]:
 		FoundryRouteGraph.NodeType.ELITE:
 			out.assign([B, M, A, A, S, S])
 		FoundryRouteGraph.NodeType.BOSS:
-			out.assign([W, A, A, S, S])
+			out.assign([W, A, S])
 		_:
 			if fl <= 1:
 				out.assign([A, A, S])
@@ -437,10 +437,23 @@ func _client_spawn_enemy_rpc(kind: int, nm: String, world_pos: Vector3, hp_scale
 func spawn_adds(kind: int, count: int, near: Vector3) -> void:
 	if not _is_server_or_solo() or not run_active:
 		return
-	for _i: int in range(count):
-		var ang: float = randf() * TAU
-		var off: Vector3 = Vector3(cos(ang), 0.0, sin(ang)) * 4.0
-		_spawn_foundry_enemy(kind, near + off, 1.35, 1.25)
+	var live_adds: int = 0
+	for e: FoundryEnemy in alive_enemies():
+		if not e.is_boss():
+			live_adds += 1
+	var allow: int = mini(count, maxi(0, 4 - live_adds))
+	if allow <= 0:
+		return
+	for i: int in range(allow):
+		var target_pos: Vector3 = near
+		if count > 1:
+			var ang: float = TAU * float(i) / float(allow) + randf() * 0.35
+			target_pos = near + Vector3(cos(ang), 0.0, sin(ang)) * 6.0
+		# Clamp safely inside current procedural Foundry room interior
+		var clamped_x: float = clampf(target_pos.x, -15.5, 15.5)
+		var clamped_z: float = clampf(target_pos.z, _current_room_z - 42.0, _current_room_z - 6.0)
+		target_pos = Vector3(clamped_x, 0.08, clamped_z)
+		_spawn_foundry_enemy(kind, target_pos, 0.65, 1.15)
 
 func alive_enemies() -> Array[FoundryEnemy]:
 	var out: Array[FoundryEnemy] = []

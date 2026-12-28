@@ -198,12 +198,25 @@ func _spawn_rpc(k: int, nm: String, pos: Vector3) -> void:
 func spawn_adds(k: int, count: int, near: Vector3) -> void:
 	if not _is_server_or_solo():
 		return
-	for i: int in range(count):
+	var live_adds: int = 0
+	for c: Node in enemies.get_children():
+		var e: FoundryEnemy = c as FoundryEnemy
+		if e != null and not e.is_dead() and not e.is_boss():
+			live_adds += 1
+	var allow: int = mini(count, maxi(0, 4 - live_adds))
+	if allow <= 0:
+		return
+	for i: int in range(allow):
 		_seq += 1
 		var nm: String = "R%d" % _seq
-		var ang: float = randf() * TAU
-		var pos: Vector3 = near + Vector3(cos(ang), 0.0, sin(ang)) * 4.0
-		pos.y = global_position.y + 0.05
+		var pos: Vector3 = near
+		if count > 1:
+			var ang: float = TAU * float(i) / float(allow) + randf() * 0.35
+			pos = near + Vector3(cos(ang), 0.0, sin(ang)) * 6.0
+		var rel: Vector3 = pos - global_position
+		rel.x = clampf(rel.x, -16.0, 16.0)
+		rel.z = clampf(rel.z, -16.0, 16.0)
+		pos = global_position + Vector3(rel.x, 0.05, rel.z)
 		if multiplayer.has_multiplayer_peer():
 			_spawn_rpc.rpc(k, nm, pos)
 		else:

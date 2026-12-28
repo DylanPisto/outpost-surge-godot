@@ -49,14 +49,16 @@ extends FoundryEnemy
 @export var bear_fury_step: float = 0.2
 
 @export_group("Fabricator")
-@export var fab_laser_damage: float = 20.0
-@export var fab_laser_range: float = 16.0
-@export var fab_mortar_damage: float = 5.0
-@export var fab_stomp_radius: float = 8.0
-@export var fab_stomp_damage: float = 40.0
+@export var fab_laser_damage: float = 22.0
+@export var fab_laser_range: float = 20.0
+@export var fab_mortar_damage: float = 7.0
+@export var fab_stomp_radius: float = 9.5
+@export var fab_stomp_damage: float = 44.0
 @export var fab_jam_fraction: float = 0.07
 @export var fab_jam_stun: float = 3.5
 @export var fab_enraged_hp: float = 0.5
+@export var fab_phase2_hp: float = 0.66
+@export var fab_phase3_hp: float = 0.33
 
 @export_group("Resin")
 @export var snare_radius: float = 2.6
@@ -88,13 +90,13 @@ func _build_capsule() -> void:
 	if kind == Kind.FABRICATOR:
 		_beam = MeshInstance3D.new()
 		var bm: BoxMesh = BoxMesh.new()
-		bm.size = Vector3(0.7, 0.6, fab_laser_range)
+		bm.size = Vector3(1.0, 0.85, fab_laser_range)
 		_beam.mesh = bm
-		_beam.position = Vector3(0.0, 2.4, -fab_laser_range * 0.5 - 2.0)
+		_beam.position = Vector3(0.0, 3.0, -fab_laser_range * 0.5 - 2.6)
 		var m: StandardMaterial3D = StandardMaterial3D.new()
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.albedo_color = Color(0.3, 1.0, 0.45, 0.6)
+		m.albedo_color = Color(0.3, 1.0, 0.45, 0.62)
 		_beam.material_override = m
 		_beam.visible = false
 		add_child(_beam)
@@ -206,6 +208,8 @@ func _ai_tick(delta: float) -> void:
 		buff_t = maxf(0.0, buff_t - delta)
 		_concuss_t = maxf(0.0, _concuss_t - delta)
 		_crash_t = maxf(0.0, _crash_t - delta)
+		if kind == Kind.FABRICATOR:
+			_update_fabricator_phase()
 		if buff_t > 0.0:
 			# Overclock also speeds up cooldowns
 			for k: Variant in _cd.keys():
@@ -214,8 +218,27 @@ func _ai_tick(delta: float) -> void:
 			_hawk_gravity_fix(delta)
 	super._ai_tick(delta)
 
+func _update_fabricator_phase() -> void:
+	var ratio: float = health / maxf(1.0, max_health)
+	var np: int = 1
+	if ratio < fab_phase3_hp:
+		np = 3
+	elif ratio < fab_phase2_hp:
+		np = 2
+	if np != phase and ai != AI.DEAD:
+		if np == 2:
+			_enter_boss_mode(2, "OVERCLOCKED GANTRY", Color(0.24, 1.0, 0.44))
+			var sq2: Array[int] = []
+			sq2.assign([Kind.LYNX, Kind.HAWK, Kind.BOAR])
+			_summon_tactical_wave(sq2, 3)
+		else:
+			_enter_boss_mode(3, "BIO-REACTOR MELTDOWN", Color(0.76, 1.0, 0.24))
+			var sq3: Array[int] = []
+			sq3.assign([Kind.LYNX, Kind.HAWK, Kind.STAG, Kind.BOAR])
+			_summon_tactical_wave(sq3, 4)
+
 func _speed(base: float) -> float:
-	var s: float = base * (1.0 + pack_speed_bonus if kind != Kind.FABRICATOR else 1.0)
+	var s: float = base * (1.0 + pack_speed_bonus if kind != Kind.FABRICATOR else (1.0 + 0.16 * float(phase - 1)))
 	if buff_t > 0.0:
 		s *= overclock_speed
 	return s
@@ -352,14 +375,18 @@ func _chase_hawk(delta: float, to_t: Vector3, dist: float, spd: float) -> void:
 			_begin_attack("feather")
 
 func _fab_choose(dist: float) -> void:
-	var enraged: bool = health / maxf(1.0, max_health) < fab_enraged_hp
-	if dist < 7.5 and _ready_cd("stomp"):
+	var add_cap: int = 3 if phase <= 2 else 4
+	if phase >= 3 and _ready_cd("resin_nova"):
+		_begin_attack("resin_nova")
+	elif phase >= 2 and _ready_cd("gantry_waves"):
+		_begin_attack("gantry_waves")
+	elif dist < 9.0 and _ready_cd("stomp"):
 		_begin_attack("stomp")
-	elif _ready_cd("print") and _beast_allies() < 4:
+	elif _ready_cd("print") and _count_live_adds() < (add_cap - 1):
 		_begin_attack("print")
-	elif _ready_cd("laser") and dist < fab_laser_range - 2.0:
+	elif _ready_cd("laser") and dist < fab_laser_range - 1.5:
 		_begin_attack("laser")
-	elif _ready_cd("mortar") and (dist > 6.0 or enraged):
+	elif _ready_cd("mortar") and (dist > 6.0 or phase >= 2):
 		_begin_attack("mortar")
 
 # --------------------------------------------------------------------------------------------
@@ -405,7 +432,7 @@ func _begin_attack(name_: String) -> void:
 			_printing = true
 			_jam_damage = 0.0
 			col = Color(0.4, 1.0, 0.55)
-			_emit_popup(global_position + Vector3(0.0, 6.0, 0.0), "PRINTING… SHOOT THE SPOOLS!", Color(0.5, 1.0, 0.6))
+			_emit_popup(global_position + Vector3(0.0, BODY_HEIGHT[kind] + 0.9, 0.0), "PRINTING… SHOOT THE SPOOLS!", Color(0.5, 1.0, 0.6))
 		"laser":
 			col = Color(0.3, 1.0, 0.5)
 		"mortar":
@@ -413,6 +440,29 @@ func _begin_attack(name_: String) -> void:
 		"stomp":
 			col = Color(0.5, 1.0, 0.3)
 			_emit_indicator(0, global_position, 0.0, fab_stomp_radius, 0.0, tele_t, Color(0.5, 1.0, 0.3))
+		"gantry_waves":
+			col = Color(0.24, 1.0, 0.44)
+			_boss_lane_dirs.clear()
+			var lanes: int = 5
+			var base_a: float = atan2(-_locked_dir.x, -_locked_dir.z)
+			for li: int in range(lanes):
+				var a: float = base_a + TAU * float(li) / float(lanes)
+				var d: Vector3 = Vector3(-sin(a), 0.0, -cos(a))
+				_boss_lane_dirs.append(d)
+				_emit_indicator(1, global_position, a, 18.5, 2.5, tele_t, Color(0.28, 1.0, 0.42))
+		"resin_nova":
+			col = Color(0.68, 1.0, 0.24)
+			_boss_rain_pts.clear()
+			for p: Node3D in _players():
+				_boss_rain_pts.append(_predict_target_of(p, 0.7))
+			var extra_g: int = maxi(3, 5 - _boss_rain_pts.size())
+			for gi: int in range(extra_g):
+				var ang: float = TAU * float(gi) / float(extra_g) + randf_range(-0.3, 0.3)
+				var pt: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * randf_range(7.0, 14.5)
+				pt.y = global_position.y
+				_boss_rain_pts.append(pt)
+			for gpt: Vector3 in _boss_rain_pts:
+				_emit_indicator(0, gpt, 0.0, 3.3, 0.0, tele_t, Color(0.36, 1.0, 0.32))
 	if multiplayer.has_multiplayer_peer():
 		_tele_light_rpc.rpc(true, col)
 	else:
@@ -487,9 +537,10 @@ func _end_attack() -> void:
 	elif finished == "pounce":
 		_set_cloak(false)
 		_stalk_t = -1.0
-	elif kind == Kind.FABRICATOR and health / maxf(1.0, max_health) < fab_enraged_hp:
+	elif kind == Kind.FABRICATOR and phase > 1:
+		var mult: float = 1.0 - 0.16 * float(phase - 1)
 		for k: Variant in _cd.keys():
-			_cd[k] = float(_cd[k]) * 0.75
+			_cd[k] = float(_cd[k]) * mult
 
 func _cancel_attack() -> void:
 	if _attack == "print":
@@ -582,7 +633,7 @@ func _tick_laser(delta: float) -> void:
 		_beam_on(true)
 	var sweep_t: float = clampf((_state_t - 0.2) / 1.2, 0.0, 1.0)
 	var base_yaw: float = atan2(-_locked_dir.x, -_locked_dir.z)
-	var arc: float = deg_to_rad(100.0)
+	var arc: float = deg_to_rad(100.0 if phase == 1 else (130.0 if phase == 2 else 155.0))
 	rotation.y = base_yaw + lerpf(arc * 0.5, -arc * 0.5, sweep_t)
 	if _state_t < 0.2 or _state_t > 1.45:
 		return
@@ -596,7 +647,7 @@ func _tick_laser(delta: float) -> void:
 			continue
 		var rel: Vector3 = _flat(p.global_position - global_position)
 		var along: float = rel.dot(f)
-		if along > 2.0 and along <= fab_laser_range + 2.0 and absf(rel.dot(right)) <= 0.8 + along * 0.05 and p.global_position.y - global_position.y < 1.2:
+		if along > 2.2 and along <= fab_laser_range + 2.6 and absf(rel.dot(right)) <= 0.9 + along * 0.05 and p.global_position.y - global_position.y < 1.3:
 			_beam_hit_cd[pid] = 0.4
 			_hurt(p, fab_laser_damage, true)
 
@@ -669,25 +720,49 @@ func _do_impact() -> void:
 		"print":
 			if _printing:
 				_printing = false
-				_emit_popup(global_position + Vector3(0.0, 6.0, 0.0), "BEASTS PRINTED", Color(1.0, 0.8, 0.3))
-				var sp: Node = _adds_provider()
-				if sp != null and sp.has_method("spawn_adds"):
-					sp.call("spawn_adds", Kind.LYNX, 2, global_position + _fwd() * 4.0)
-					sp.call("spawn_adds", Kind.STAG, 1, global_position - _fwd() * 4.0)
+				var squad: Array[int] = []
+				if phase == 1:
+					squad.assign([Kind.LYNX, Kind.HAWK])
+				elif phase == 2:
+					squad.assign([Kind.LYNX, Kind.HAWK, Kind.BOAR])
+				else:
+					squad.assign([Kind.LYNX, Kind.STAG, Kind.HAWK])
+				_summon_tactical_wave(squad, 3 if phase <= 2 else 4)
 		"mortar":
-			var enraged: bool = health / maxf(1.0, max_health) < fab_enraged_hp
 			for p: Node3D in _players():
-				_snare(_predict_target_of(p, 0.9), 3.0, 0.9, fab_mortar_damage)
-			var extra: int = 3 if enraged else 1
+				_snare(_predict_target_of(p, 0.9), 3.2, 0.9, fab_mortar_damage)
+			var extra: int = 1 if phase == 1 else (3 if phase == 2 else 4)
 			for i: int in range(extra):
 				var ang: float = randf() * TAU
 				var tgt: Vector3 = (_target.global_position if _target != null else global_position)
-				_snare(tgt + Vector3(cos(ang), 0.0, sin(ang)) * randf_range(3.0, 7.0), 3.0, 0.9, fab_mortar_damage)
+				_snare(tgt + Vector3(cos(ang), 0.0, sin(ang)) * randf_range(3.5, 8.5), 3.0, 0.9, fab_mortar_damage)
 		"stomp":
 			_emit_blast(global_position, fab_stomp_radius, Color(0.5, 1.0, 0.3))
 			for p: Node3D in _players():
 				if _flat(p.global_position - global_position).length() <= fab_stomp_radius and _grounded(p):
 					_hurt(p, fab_stomp_damage, true)
+		"gantry_waves":
+			_strike_boss_lanes(_boss_lane_dirs, 18.5, 2.5, 38.0, Color(0.28, 1.0, 0.44), false)
+			var base_f: Vector3 = _aim_at_target()
+			for oi: int in range(6):
+				var off: float = (float(oi) - 2.5) * deg_to_rad(13.0)
+				_fire_orb(_muzzle(), base_f.rotated(Vector3.UP, off), 18.0, 16.0, Color(0.32, 1.0, 0.48))
+		"resin_nova":
+			for gpt: Vector3 in _boss_rain_pts:
+				_emit_blast(gpt, 3.3, Color(0.30, 1.0, 0.38))
+				if get_parent() != null:
+					VfxManager.spawn_green_ooze_splatter(get_parent(), gpt + Vector3(0.0, 0.5, 0.0), Vector3.UP, global_position.y, 4, 1.15)
+				for p: Node3D in _players():
+					if _flat(p.global_position - gpt).length() <= 3.3 and _grounded(p):
+						_hurt(p, 42.0, true)
+				_snare(gpt, 3.0, 0.1, fab_mortar_damage)
+			# Double-ring alternating low (jump) + high (slide) emerald bullet-hell pulse
+			var low_o: Vector3 = global_position + Vector3(0.0, 0.55, 0.0)
+			var high_o: Vector3 = global_position + Vector3(0.0, 1.65, 0.0)
+			for ri: int in range(10):
+				var a1: float = TAU * float(ri) / 10.0
+				_fire_orb(low_o, Vector3.FORWARD.rotated(Vector3.UP, a1), 12.5, 16.0, Color(0.26, 1.0, 0.44))
+				_fire_orb(high_o, Vector3.FORWARD.rotated(Vector3.UP, a1 + PI / 10.0), 10.5, 16.0, Color(0.76, 1.0, 0.26))
 
 func _predict_target_of(p: Node3D, lead: float) -> Vector3:
 	var v: Vector3 = Vector3.ZERO

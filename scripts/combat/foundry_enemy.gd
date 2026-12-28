@@ -30,29 +30,29 @@ const KIND_NAMES: Array[String] = [
 	"GARGOYLE SENTRY", "GARGOYLE MYSTIC", "GARGOYLE SLAYER", "GARGOYLE GOLIATH", "STONE ARCHDEMON",
 ]
 const BASE_HP: Array[float] = [
-	150.0, 90.0, 170.0, 900.0, 4200.0,
-	700.0, 1500.0, 650.0, 220.0, 160.0, 6500.0,
-	360.0, 440.0, 520.0, 1900.0, 9200.0,
+	150.0, 90.0, 170.0, 900.0, 5200.0,
+	700.0, 1500.0, 650.0, 220.0, 160.0, 7800.0,
+	360.0, 440.0, 520.0, 1900.0, 10800.0,
 ]
 const MOVE_SPEED: Array[float] = [
-	5.5, 8.6, 5.0, 3.7, 4.6,
-	6.8, 6.2, 7.0, 8.4, 9.0, 3.8,
-	6.0, 5.2, 8.2, 4.4, 5.0,
+	5.5, 8.6, 5.0, 3.7, 4.8,
+	6.8, 6.2, 7.0, 8.4, 9.0, 4.0,
+	6.0, 5.2, 8.2, 4.4, 5.2,
 ]
 const BODY_HEIGHT: Array[float] = [
-	1.9, 1.6, 1.9, 2.8, 2.6,
-	2.3, 2.4, 1.3, 1.0, 1.0, 4.0,
-	2.1, 2.3, 2.2, 3.0, 4.6,
+	1.9, 1.6, 1.9, 2.8, 3.9,
+	2.3, 2.4, 1.3, 1.0, 1.0, 5.8,
+	2.1, 2.3, 2.2, 3.0, 6.8,
 ]
 const BODY_RADIUS: Array[float] = [
-	0.42, 0.40, 0.42, 0.80, 1.05,
-	0.85, 1.0, 0.75, 0.45, 0.5, 2.2,
-	0.55, 0.60, 0.58, 1.05, 1.55,
+	0.42, 0.40, 0.42, 0.80, 1.55,
+	0.85, 1.0, 0.75, 0.45, 0.5, 3.0,
+	0.55, 0.60, 0.58, 1.05, 2.25,
 ]
 const MODEL_TARGET_SIZE: Array[float] = [
-	1.9, 1.6, 1.9, 2.9, 4.2,
-	3.4, 3.4, 2.6, 2.0, 2.2, 7.0,
-	2.2, 2.3, 2.3, 3.1, 4.8,
+	1.9, 1.6, 1.9, 2.9, 6.4,
+	3.4, 3.4, 2.6, 2.0, 2.2, 9.8,
+	2.2, 2.3, 2.3, 3.1, 7.4,
 ]
 
 ## clip names, timings and cooldowns for every attack (seconds). Impact times come from ANIMATION_MANIFEST.md.
@@ -67,9 +67,11 @@ const ATTACKS: Dictionary = {
 	"cauterize": {"tele": "telegraph_slam", "atk": "attack_slam", "tele_t": 1.05, "impact": 0.09, "dur": 0.58, "cd": 7.5},
 	"quake": {"tele": "telegraph_slam", "atk": "attack_slam", "tele_t": 0.95, "impact": 0.08, "dur": 0.71, "cd": 8.0},
 	"backhand": {"tele": "telegraph_backhand", "atk": "attack_backhand", "tele_t": 0.60, "impact": 0.10, "dur": 0.50, "cd": 3.2},
-	"web": {"tele": "telegraph_web", "atk": "attack_web", "tele_t": 1.40, "impact": 0.08, "dur": 0.58, "cd": 6.0},
-	"lunge": {"tele": "telegraph_lunge", "atk": "attack_lunge", "tele_t": 0.70, "impact": 0.10, "dur": 0.71, "cd": 5.0},
-	"flame": {"tele": "telegraph_flame", "atk": "attack_flame_sweep", "tele_t": 1.05, "impact": 0.20, "dur": 1.58, "cd": 12.0},
+	"web": {"tele": "telegraph_web", "atk": "attack_web", "tele_t": 1.35, "impact": 0.08, "dur": 0.58, "cd": 6.0},
+	"lunge": {"tele": "telegraph_lunge", "atk": "attack_lunge", "tele_t": 0.70, "impact": 0.10, "dur": 0.71, "cd": 5.2},
+	"flame": {"tele": "telegraph_flame", "atk": "attack_flame_sweep", "tele_t": 1.05, "impact": 0.20, "dur": 1.58, "cd": 11.5},
+	"wax_grid": {"tele": "telegraph_web", "atk": "attack_web", "tele_t": 1.15, "impact": 0.14, "dur": 0.65, "cd": 9.0},
+	"crucible_rain": {"tele": "telegraph_flame", "atk": "attack_web", "tele_t": 1.20, "impact": 0.16, "dur": 0.72, "cd": 10.0},
 	# ---- Mountain 2: The Canopy (handled by CanopyEnemy) ----
 	"pounce": {"tele": "telegraph_pounce", "atk": "attack_pounce", "tele_t": 0.55, "impact": 0.12, "dur": 0.7, "cd": 4.5},
 	"charge": {"tele": "telegraph_charge", "atk": "attack_charge", "tele_t": 1.0, "impact": 0.05, "dur": 1.3, "cd": 7.0},
@@ -81,9 +83,11 @@ const ATTACKS: Dictionary = {
 	"maul": {"tele": "telegraph_maul", "atk": "attack_maul", "tele_t": 1.0, "impact": 0.25, "dur": 0.6, "cd": 9.0},
 	"bodyslam": {"tele": "telegraph_slam", "atk": "attack_slam", "tele_t": 0.85, "impact": 0.35, "dur": 0.7, "cd": 10.0},
 	"print": {"tele": "telegraph_print", "atk": "attack_print", "tele_t": 1.0, "impact": 0.6, "dur": 1.0, "cd": 20.0},
-	"laser": {"tele": "telegraph_laser", "atk": "attack_laser_sweep", "tele_t": 1.3, "impact": 0.2, "dur": 1.6, "cd": 11.0},
+	"laser": {"tele": "telegraph_laser", "atk": "attack_laser_sweep", "tele_t": 1.3, "impact": 0.2, "dur": 1.6, "cd": 10.5},
 	"mortar": {"tele": "telegraph_mortar", "atk": "attack_mortar", "tele_t": 1.0, "impact": 0.2, "dur": 0.5, "cd": 7.0},
 	"stomp": {"tele": "telegraph_stomp", "atk": "attack_stomp", "tele_t": 1.1, "impact": 0.3, "dur": 0.7, "cd": 8.0},
+	"gantry_waves": {"tele": "telegraph_stomp", "atk": "attack_stomp", "tele_t": 1.10, "impact": 0.16, "dur": 0.68, "cd": 9.0},
+	"resin_nova": {"tele": "telegraph_mortar", "atk": "attack_mortar", "tele_t": 1.15, "impact": 0.18, "dur": 0.75, "cd": 10.0},
 	# ---- Mountain 3: The Shattered Belfry (handled by BelfryEnemy) ----
 	"hop": {"tele": "telegraph_hop", "atk": "attack_hop", "tele_t": 0.40, "impact": 0.08, "dur": 0.65, "cd": 8.5},
 	"rail": {"tele": "telegraph_rail", "atk": "attack_rail", "tele_t": 1.35, "impact": 0.08, "dur": 0.50, "cd": 5.5},
@@ -100,6 +104,8 @@ const ATTACKS: Dictionary = {
 	"cleave": {"tele": "telegraph_cleave", "atk": "attack_cleave", "tele_t": 0.80, "impact": 0.12, "dur": 0.65, "cd": 5.5},
 	"discharge": {"tele": "telegraph_discharge", "atk": "attack_discharge", "tele_t": 1.75, "impact": 0.20, "dur": 1.00, "cd": 16.0},
 	"cataclysm": {"tele": "telegraph_cataclysm", "atk": "attack_cataclysm", "tele_t": 1.20, "impact": 0.45, "dur": 1.15, "cd": 12.0},
+	"fault_star": {"tele": "telegraph_cleave", "atk": "attack_cleave", "tele_t": 1.15, "impact": 0.16, "dur": 0.70, "cd": 9.0},
+	"solar_barrage": {"tele": "telegraph_cataclysm", "atk": "attack_cataclysm", "tele_t": 1.20, "impact": 0.18, "dur": 0.78, "cd": 10.5},
 }
 
 @export_group("Scaling")
@@ -141,9 +147,9 @@ const ATTACKS: Dictionary = {
 @export var weaver_web_damage: float = 17.0
 @export var weaver_web_speed: float = 15.0
 @export var weaver_lunge_damage: float = 48.0
-@export var weaver_lunge_speed: float = 15.0
-@export var weaver_flame_damage: float = 15.0
-@export var weaver_flame_range: float = 10.5
+@export var weaver_lunge_speed: float = 15.5
+@export var weaver_flame_damage: float = 16.0
+@export var weaver_flame_range: float = 13.0
 @export var weaver_phase2_hp: float = 0.66
 @export var weaver_phase3_hp: float = 0.33
 
@@ -178,6 +184,15 @@ var _flame_hit_cd: Dictionary = {}
 var _summon_cd: float = 0.0
 var damage_parts: EnemyDamageParts = null
 var _elem_hit_fx_cd: float = 0.0
+var mode_name: String = ""
+var _mode_ring: MeshInstance3D = null
+var _mode_ring_mat: StandardMaterial3D = null
+var _mode_light: OmniLight3D = null
+var _boss_lane_dirs: Array[Vector3] = []
+var _boss_rain_pts: Array[Vector3] = []
+
+func is_boss() -> bool:
+	return kind == Kind.WEAVER or kind == Kind.FABRICATOR or kind == Kind.ARCHDEMON
 
 func configure(p_kind: int, p_hp_mult: float, p_dmg_mult: float) -> void:
 	kind = p_kind
@@ -189,8 +204,15 @@ func configure(p_kind: int, p_hp_mult: float, p_dmg_mult: float) -> void:
 	dummy_name = KIND_NAMES[kind]
 	reset_after_seconds = 9999.0
 	ai_controlled = true
-	if kind == Kind.WEAVER or kind == Kind.FABRICATOR or kind == Kind.ARCHDEMON:
-		boss_milestone_chunk = 220.0
+	if is_boss():
+		boss_milestone_chunk = 260.0
+		match kind:
+			Kind.WEAVER:
+				mode_name = "CRUCIBLE WEAVER"
+			Kind.FABRICATOR:
+				mode_name = "EXTRUDER PROTOCOL"
+			Kind.ARCHDEMON:
+				mode_name = "CATHEDRAL WARDEN"
 
 func _build_capsule() -> void:
 	_torso_mat = StandardMaterial3D.new()
@@ -227,30 +249,59 @@ func _build_capsule() -> void:
 	damage_parts.setup(kind, rad, body_h, max_health)
 
 	_hp_label = Label3D.new()
-	_hp_label.position = Vector3(0.0, body_h + 0.5, 0.0)
-	_hp_label.font_size = 30
-	_hp_label.outline_size = 7
+	_hp_label.position = Vector3(0.0, body_h + (0.95 if is_boss() else 0.5), 0.0)
+	_hp_label.font_size = 42 if is_boss() else 30
+	_hp_label.outline_size = 9 if is_boss() else 7
 	_hp_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(_hp_label)
 	_update_label()
 
 	_tele_light = OmniLight3D.new()
 	_tele_light.position = Vector3(0.0, body_h * 0.6, 0.0)
-	_tele_light.omni_range = 5.0 + rad * 2.0
+	_tele_light.omni_range = 6.0 + rad * 2.6
 	_tele_light.light_energy = 0.0
 	_tele_light.light_color = Color(1.0, 0.5, 0.15)
 	add_child(_tele_light)
 
+	if is_boss():
+		# Visible glowing Mode Aura Ring that activates & intensifies in Mode 2 and Mode 3
+		_mode_ring = MeshInstance3D.new()
+		_mode_ring.name = "BossModeAuraRing"
+		var tm: TorusMesh = TorusMesh.new()
+		tm.inner_radius = rad * 1.18
+		tm.outer_radius = rad * 1.38
+		tm.rings = 28
+		tm.ring_segments = 10
+		_mode_ring.mesh = tm
+		_mode_ring.position = Vector3(0.0, 0.35, 0.0)
+		_mode_ring_mat = StandardMaterial3D.new()
+		_mode_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_mode_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_mode_ring_mat.albedo_color = Color(1.0, 0.55, 0.15, 0.78)
+		_mode_ring_mat.emission_enabled = true
+		_mode_ring_mat.emission = Color(1.0, 0.45, 0.12)
+		_mode_ring_mat.emission_energy_multiplier = 2.6
+		_mode_ring.material_override = _mode_ring_mat
+		_mode_ring.visible = false
+		add_child(_mode_ring)
+
+		_mode_light = OmniLight3D.new()
+		_mode_light.name = "BossModeLight"
+		_mode_light.position = Vector3(0.0, body_h * 0.45, 0.0)
+		_mode_light.omni_range = 9.0 + rad * 3.0
+		_mode_light.light_energy = 0.0
+		add_child(_mode_light)
+
 	if kind == Kind.WEAVER:
 		_flame_beam = MeshInstance3D.new()
 		var bm: BoxMesh = BoxMesh.new()
-		bm.size = Vector3(0.9, 0.7, weaver_flame_range)
+		bm.size = Vector3(1.3, 1.0, weaver_flame_range)
 		_flame_beam.mesh = bm
-		_flame_beam.position = Vector3(0.0, 0.7, -weaver_flame_range * 0.5 - 0.5)
+		_flame_beam.position = Vector3(0.0, 1.0, -weaver_flame_range * 0.5 - 0.8)
 		var fm: StandardMaterial3D = StandardMaterial3D.new()
 		fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		fm.albedo_color = Color(1.0, 0.5, 0.12, 0.55)
+		fm.albedo_color = Color(1.0, 0.5, 0.12, 0.60)
 		_flame_beam.material_override = fm
 		_flame_beam.visible = false
 		add_child(_flame_beam)
@@ -479,12 +530,57 @@ func _damage_element_fx_rpc(pos: Vector3, out_dir: Vector3, is_core_crit: bool, 
 	if damage_parts != null:
 		damage_parts.emit_hit_elements(pos, out_dir, get_parent(), global_position.y, is_core_crit, power)
 
+@rpc("authority", "call_local", "reliable")
+func _boss_mode_shift_rpc(new_phase: int, new_title: String, aura_col: Color) -> void:
+	phase = new_phase
+	mode_name = new_title
+	if _mode_ring != null and _mode_ring_mat != null:
+		_mode_ring.visible = phase >= 2 and ai != AI.DEAD
+		_mode_ring_mat.albedo_color = Color(aura_col.r, aura_col.g, aura_col.b, 0.72 if phase == 2 else 0.92)
+		_mode_ring_mat.emission = aura_col
+		_mode_ring_mat.emission_energy_multiplier = 2.6 if phase == 2 else 4.2
+		_mode_ring.scale = Vector3.ONE * (1.0 if phase == 2 else 1.16)
+	if _mode_light != null:
+		_mode_light.light_color = aura_col
+		_mode_light.light_energy = 2.2 if phase == 2 else 3.8
+	# Dramatic transformation shockwave + smoke + popup banner
+	if get_parent() != null:
+		var top_y: float = BODY_HEIGHT[kind] + 1.2
+		VfxManager.spawn_burst(get_parent(), global_position + Vector3(0.0, BODY_HEIGHT[kind] * 0.45, 0.0), aura_col, 0.8, BODY_RADIUS[kind] * 4.2, 0.55)
+		VfxManager.spawn_smoke_plume(get_parent(), global_position + Vector3(0.0, BODY_HEIGHT[kind] * 0.4, 0.0), aura_col.darkened(0.55), 5, 1.8, 2.6, 1.15, Color(aura_col.r, aura_col.g, aura_col.b, 0.65))
+		VfxManager.spawn_popup(get_parent(), global_position + Vector3(0.0, top_y, 0.0), "MODE %d: %s!" % [phase, mode_name], aura_col.lightened(0.2))
+	_update_label()
+
+func _enter_boss_mode(new_phase: int, new_title: String, aura_col: Color) -> void:
+	phase = new_phase
+	mode_name = new_title
+	if multiplayer.has_multiplayer_peer():
+		_boss_mode_shift_rpc.rpc(new_phase, new_title, aura_col)
+	else:
+		_boss_mode_shift_rpc(new_phase, new_title, aura_col)
+	# Gentle close-range pushback on transform so players aren't clipped inside the boss
+	for p: Node3D in _players():
+		var rel: Vector3 = _flat(p.global_position - global_position)
+		if rel.length() < BODY_RADIUS[kind] + 3.2 and p is CharacterBody3D:
+			var push_dir: Vector3 = rel.normalized() if rel.length_squared() > 0.01 else Vector3.FORWARD
+			(p as CharacterBody3D).velocity += push_dir * 10.0 + Vector3(0.0, 3.5, 0.0)
+
 func _process(delta: float) -> void:
 	_update_tether_visual()
 	if _elem_hit_fx_cd > 0.0:
 		_elem_hit_fx_cd = maxf(0.0, _elem_hit_fx_cd - delta)
 	if damage_parts != null:
 		damage_parts.tick(delta, health / maxf(1.0, max_health), get_parent(), global_position.y)
+	if _mode_ring != null and _mode_ring.visible:
+		if ai == AI.DEAD:
+			_mode_ring.visible = false
+			if _mode_light != null:
+				_mode_light.light_energy = 0.0
+		else:
+			var spin_spd: float = 1.6 if phase == 2 else 3.2
+			_mode_ring.rotate_y(delta * spin_spd)
+			var pulse: float = 1.0 + sin(Time.get_ticks_msec() * 0.006 * float(phase)) * 0.06
+			_mode_ring.scale = Vector3.ONE * ((1.0 if phase == 2 else 1.16) * pulse)
 
 func is_point_crit(world_hit_pos: Vector3) -> bool:
 	if damage_parts != null and damage_parts.is_point_exposed_core(world_hit_pos):
@@ -493,11 +589,14 @@ func is_point_crit(world_hit_pos: Vector3) -> bool:
 
 func _update_label() -> void:
 	super._update_label()
-	if _hp_label == null or damage_parts == null:
+	if _hp_label == null:
 		return
-	var broken: int = damage_parts.get_broken_count()
-	if broken > 0:
-		_hp_label.text += " [%d CORE EXPOSED]" % broken if broken == 1 else " [%d CORES EXPOSED]" % broken
+	if is_boss() and not mode_name.is_empty():
+		_hp_label.text = "[MODE %d · %s]\n%s" % [phase, mode_name, _hp_label.text]
+	if damage_parts != null:
+		var broken: int = damage_parts.get_broken_count()
+		if broken > 0:
+			_hp_label.text += " [%d CORE EXPOSED]" % broken if broken == 1 else " [%d CORES EXPOSED]" % broken
 
 func _update_tether_visual() -> void:
 	if kind != Kind.MEDIC:
@@ -902,9 +1001,18 @@ func _update_phase() -> void:
 	elif ratio < weaver_phase2_hp:
 		np = 2
 	if np != phase and ai != AI.DEAD:
-		phase = np
-		_emit_popup(global_position + Vector3(0.0, 4.0, 0.0), "PHASE %d" % phase, Color(1.0, 0.55, 0.2))
-		_summon_adds(2 if phase == 2 else 3)
+		if np == 2:
+			_enter_boss_mode(2, "MOLTEN OVERDRIVE", Color(1.0, 0.44, 0.12))
+			var sq2: Array[int] = []
+			sq2.assign([Kind.ARCHER, Kind.SAPPER, Kind.SAPPER])
+			_summon_tactical_wave(sq2, 3)
+			_summon_cd = 22.0
+		else:
+			_enter_boss_mode(3, "MELTDOWN CRUCIBLE", Color(1.0, 0.86, 0.24))
+			var sq3: Array[int] = []
+			sq3.assign([Kind.SAPPER, Kind.ARCHER, Kind.MEDIC, Kind.SAPPER])
+			_summon_tactical_wave(sq3, 4)
+			_summon_cd = 20.0
 
 func _adds_provider() -> Node:
 	# The arena / test room that owns this enemy provides spawn_adds()
@@ -913,22 +1021,63 @@ func _adds_provider() -> Node:
 		return owner_room
 	return get_tree().get_first_node_in_group("arena_spawner")
 
-func _summon_adds(count: int) -> void:
+func _count_live_adds() -> int:
+	if get_parent() == null:
+		return 0
+	var n: int = 0
+	for c: Node in get_parent().get_children():
+		var e: FoundryEnemy = c as FoundryEnemy
+		if e != null and e != self and e.ai != AI.DEAD and not e.is_boss():
+			n += 1
+	return n
+
+func _summon_tactical_wave(squad: Array[int], max_live_cap: int) -> int:
+	## Anti-clutter boss reinforcement director:
+	## Keeps summons intense & high-priority without overcrowding the arena!
 	var sp: Node = _adds_provider()
-	if sp != null and sp.has_method("spawn_adds"):
-		sp.call("spawn_adds", Kind.SAPPER, count, global_position)
+	if sp == null or not sp.has_method("spawn_adds"):
+		return 0
+	var live: int = _count_live_adds()
+	var slots: int = maxi(0, max_live_cap - live)
+	if slots <= 0 or squad.is_empty():
+		return 0
+	var to_spawn: int = mini(slots, squad.size())
+	var base_ang: float = randf() * TAU
+	var ring_dist: float = clampf(BODY_RADIUS[kind] + 8.5, 9.5, 13.5)
+	for i: int in range(to_spawn):
+		var ang: float = base_ang + TAU * (float(i) / float(maxi(1, to_spawn)))
+		var spawn_pos: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * ring_dist
+		sp.call("spawn_adds", squad[i], 1, spawn_pos)
+		_emit_blast(spawn_pos, 2.0, Color(1.0, 0.72, 0.28) if kind == Kind.WEAVER else (Color(0.35, 1.0, 0.45) if kind == Kind.FABRICATOR else Color(1.0, 0.84, 0.28)))
+	_emit_popup(global_position + Vector3(0.0, BODY_HEIGHT[kind] + 0.7, 0.0), "REINFORCEMENTS (%d)!" % to_spawn, Color(1.0, 0.82, 0.35))
+	return to_spawn
+
+func _summon_adds(count: int) -> void:
+	var sq: Array[int] = []
+	for _i: int in range(count):
+		sq.append(Kind.SAPPER)
+	_summon_tactical_wave(sq, 3 if phase <= 2 else 4)
 
 func _weaver_choose(dist: float) -> void:
 	var speed_scale: float = 1.0 - 0.18 * float(phase - 1)
-	if dist < 6.0 and _ready_cd("lunge"):
+	if phase >= 3 and _ready_cd("crucible_rain"):
+		_begin_attack("crucible_rain")
+	elif phase >= 2 and _ready_cd("wax_grid"):
+		_begin_attack("wax_grid")
+	elif dist < 7.5 and _ready_cd("lunge"):
 		_begin_attack("lunge")
 	elif _ready_cd("flame") and dist < weaver_flame_range:
 		_begin_attack("flame")
-	elif _ready_cd("web") and dist > 5.0:
+	elif _ready_cd("web") and dist > 4.5:
 		_begin_attack("web")
-	elif phase >= 2 and _summon_cd <= 0.0 and randf() < 0.01:
+	elif phase >= 2 and _summon_cd <= 0.0 and _count_live_adds() < (2 if phase == 2 else 3):
 		_summon_cd = 24.0 * speed_scale
-		_summon_adds(2)
+		var sq: Array[int] = []
+		if phase == 2:
+			sq.assign([Kind.ARCHER, Kind.SAPPER])
+		else:
+			sq.assign([Kind.SAPPER, Kind.ARCHER, Kind.MEDIC])
+		_summon_tactical_wave(sq, 3 if phase == 2 else 4)
 
 # ---- attack state machine -------------------------------------------------------------------
 
@@ -964,6 +1113,29 @@ func _begin_attack(name_: String) -> void:
 			col = Color(1.0, 0.35, 0.1)
 		"lunge":
 			col = Color(0.9, 0.3, 1.0)
+		"wax_grid":
+			col = Color(1.0, 0.42, 0.08)
+			_boss_lane_dirs.clear()
+			var lanes: int = 4 if phase < 3 else 6
+			var base_a: float = atan2(-_locked_dir.x, -_locked_dir.z) + (PI / float(lanes))
+			for li: int in range(lanes):
+				var a: float = base_a + TAU * float(li) / float(lanes)
+				var d: Vector3 = Vector3(-sin(a), 0.0, -cos(a))
+				_boss_lane_dirs.append(d)
+				_emit_indicator(1, global_position, a, 17.5, 2.6, float(def["tele_t"]), Color(1.0, 0.42, 0.08))
+		"crucible_rain":
+			col = Color(1.0, 0.78, 0.18)
+			_boss_rain_pts.clear()
+			for p: Node3D in _players():
+				_boss_rain_pts.append(_predict_target(0.65) if p == _target else p.global_position)
+			var extra_r: int = maxi(3, 5 - _boss_rain_pts.size())
+			for ri: int in range(extra_r):
+				var ang: float = TAU * float(ri) / float(extra_r) + randf_range(-0.35, 0.35)
+				var pt: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * randf_range(6.5, 13.5)
+				pt.y = global_position.y
+				_boss_rain_pts.append(pt)
+			for rpt: Vector3 in _boss_rain_pts:
+				_emit_indicator(0, rpt, 0.0, 3.4, 0.0, float(def["tele_t"]), Color(1.0, 0.50, 0.12))
 	if multiplayer.has_multiplayer_peer():
 		_tele_light_rpc.rpc(true, col)
 	else:
@@ -1116,20 +1288,69 @@ func _do_impact() -> void:
 				if rel.length() <= brute_backhand_reach and rel.normalized().dot(f) > 0.15:
 					_hurt(p, brute_backhand_damage, false)
 		"web":
-			var count: int = 3 if phase < 2 else 5
+			var count: int = 3 if phase < 2 else (5 if phase == 2 else 7)
 			var base: Vector3 = _aim_at_target()
-			var spread: float = deg_to_rad(11.0)
+			var spread: float = deg_to_rad(10.5)
 			for i: int in range(count):
 				var off: float = (float(i) - float(count - 1) * 0.5) * spread
 				_fire_orb(_muzzle(), base.rotated(Vector3.UP, off), weaver_web_speed, weaver_web_damage, Color(0.82, 0.9, 1.0))
-			# Bullet-hell ring with a gap that rotates each cast.
+			# Bullet-hell ring with a dodgeable gap that rotates each cast (double-wave in Mode 2/3!)
 			var ring_n: int = weaver_ring_count + phase * 4
 			var gap: int = randi() % ring_n
 			for ri: int in range(ring_n):
 				if ri == gap or ri == (gap + 1) % ring_n:
 					continue
 				var ang: float = TAU * float(ri) / float(ring_n)
-				_fire_orb(_muzzle(), Vector3.FORWARD.rotated(Vector3.UP, ang), weaver_web_speed * 0.7, weaver_web_damage * 0.8, Color(0.7, 0.8, 1.0))
+				_fire_orb(_muzzle(), Vector3.FORWARD.rotated(Vector3.UP, ang), weaver_web_speed * 0.72, weaver_web_damage * 0.8, Color(0.7, 0.82, 1.0))
+			if phase >= 2:
+				var ring2: int = 10 + (4 if phase >= 3 else 0)
+				var gap2: int = (gap + ring2 / 2) % ring2
+				for ri2: int in range(ring2):
+					if ri2 == gap2 or ri2 == (gap2 + 1) % ring2:
+						continue
+					var ang2: float = TAU * (float(ri2) + 0.5) / float(ring2)
+					_fire_orb(_muzzle(), Vector3.FORWARD.rotated(Vector3.UP, ang2), weaver_web_speed * 0.50, weaver_web_damage * 0.75, Color(1.0, 0.62, 0.22))
+		"wax_grid":
+			_strike_boss_lanes(_boss_lane_dirs, 17.5, 2.6, 36.0, Color(1.0, 0.44, 0.10), true)
+		"crucible_rain":
+			for rpt: Vector3 in _boss_rain_pts:
+				_emit_blast(rpt, 3.4, Color(1.0, 0.48, 0.12))
+				if get_parent() != null:
+					VfxManager.spawn_melting_wax_splatter(get_parent(), rpt + Vector3(0.0, 0.6, 0.0), Vector3.UP, global_position.y, 4, 1.1)
+					VfxManager.spawn_smoke_plume(get_parent(), rpt + Vector3(0.0, 0.4, 0.0), Color(0.20, 0.16, 0.14), 3, 1.1, 2.0, 0.9, Color(1.0, 0.45, 0.10, 0.55))
+				for p: Node3D in _players():
+					if _flat(p.global_position - rpt).length() <= 3.4 and _grounded(p):
+						_hurt(p, 44.0, true)
+				if multiplayer.has_multiplayer_peer():
+					_spawn_slick_rpc.rpc(rpt, 0.15)
+				else:
+					_spawn_slick_rpc(rpt, 0.15)
+			# Jumpable low radial fire ring to weave through after meteors hit
+			var low_muzzle: Vector3 = global_position + Vector3(0.0, 0.65, 0.0)
+			for k: int in range(10):
+				var ang: float = TAU * float(k) / 10.0
+				_fire_orb(low_muzzle, Vector3.FORWARD.rotated(Vector3.UP, ang), 11.5, 16.0, Color(1.0, 0.56, 0.14))
+
+func _strike_boss_lanes(dirs: Array[Vector3], lane_len: float, lane_width: float, dmg: float, col: Color, spawn_wax_tips: bool = false) -> void:
+	for d: Vector3 in dirs:
+		_emit_blast(global_position + d * (lane_len * 0.42), 2.5, col)
+		_emit_blast(global_position + d * (lane_len * 0.84), 2.5, col)
+		if spawn_wax_tips:
+			var tip: Vector3 = global_position + d * (lane_len * 0.72)
+			if multiplayer.has_multiplayer_peer():
+				_spawn_slick_rpc.rpc(tip, 0.12)
+			else:
+				_spawn_slick_rpc(tip, 0.12)
+	for p: Node3D in _players():
+		if not _grounded(p):
+			continue
+		var rel: Vector3 = _flat(p.global_position - global_position)
+		for d: Vector3 in dirs:
+			var along: float = rel.dot(d)
+			var lat: float = absf(rel.dot(d.cross(Vector3.UP)))
+			if along > 0.6 and along <= lane_len and lat <= lane_width * 0.52:
+				_hurt(p, dmg, true)
+				break
 
 func _emit_blast(pos: Vector3, radius: float, col: Color) -> void:
 	if multiplayer.has_multiplayer_peer():

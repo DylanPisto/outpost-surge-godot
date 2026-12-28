@@ -339,24 +339,27 @@ func _update_archdemon_phase() -> void:
 	elif ratio < arch_phase2_hp:
 		np = 2
 	if np != phase and ai != AI.DEAD:
-		phase = np
-		var msg: String = "PHASE 2 — CONDUIT OVERLOAD" if phase == 2 else "PHASE 3 — WINGED CATACLYSM"
-		_emit_popup(global_position + Vector3(0.0, 5.2, 0.0), msg, Color(0.45, 0.92, 1.0))
-		if phase == 2:
+		if np == 2:
+			_enter_boss_mode(2, "FRACTURED BELFRY", Color(1.0, 0.78, 0.18))
 			_spawn_cover_pillars()
-			var sp: Node = _adds_provider()
-			if sp != null and sp.has_method("spawn_adds"):
-				sp.call("spawn_adds", Kind.SENTRY, 1, global_position)
-		elif phase == 3:
-			var sp2: Node = _adds_provider()
-			if sp2 != null and sp2.has_method("spawn_adds"):
-				sp2.call("spawn_adds", Kind.SLAYER, 1, global_position)
+			var sq2: Array[int] = []
+			sq2.assign([Kind.SENTRY, Kind.SLAYER, Kind.MYSTIC])
+			_summon_tactical_wave(sq2, 3)
+			_summon_cd = 24.0
+		else:
+			_enter_boss_mode(3, "SOLAR APOCALYPSE", Color(1.0, 0.92, 0.36))
+			if _pillars.size() < 2:
+				_spawn_cover_pillars()
+			var sq3: Array[int] = []
+			sq3.assign([Kind.SLAYER, Kind.SENTRY, Kind.MYSTIC, Kind.SLAYER])
+			_summon_tactical_wave(sq3, 4)
+			_summon_cd = 22.0
 
 func _spawn_cover_pillars() -> void:
 	for i: int in range(arch_pillar_count):
 		_pillar_seq += 1
 		var ang: float = TAU * float(i) / float(maxi(1, arch_pillar_count)) + 0.5
-		var pos: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * 9.0
+		var pos: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * 10.5
 		var nm: String = "%s_pil_%d" % [String(name), _pillar_seq]
 		if multiplayer.has_multiplayer_peer():
 			_spawn_pillar_rpc.rpc(nm, pos)
@@ -373,7 +376,7 @@ func _tick_chase(delta: float) -> void:
 		return
 	var to_t: Vector3 = _dir_to(_target.global_position)
 	var dist: float = _flat(_target.global_position - global_position).length()
-	var spd: float = MOVE_SPEED[kind]
+	var spd: float = MOVE_SPEED[kind] * (1.0 + 0.16 * float(phase - 1) if kind == Kind.ARCHDEMON else 1.0)
 	match kind:
 		Kind.SENTRY:
 			_face(to_t, delta, 9.0)
@@ -427,9 +430,9 @@ func _tick_chase(delta: float) -> void:
 				_begin_attack("fault")
 		Kind.ARCHDEMON:
 			_face(to_t, delta, 4.5)
-			if dist > 12.0:
+			if dist > 13.0:
 				_move(to_t, spd, delta)
-			elif dist < 5.5:
+			elif dist < 6.5:
 				_move(-to_t, spd * 0.5, delta)
 			else:
 				_halt(delta)
@@ -438,14 +441,26 @@ func _tick_chase(delta: float) -> void:
 		_loco_clip(1.0)
 
 func _archdemon_choose(dist: float) -> void:
-	if phase >= 3 and _ready_cd("cataclysm"):
+	if phase >= 3 and _ready_cd("solar_barrage"):
+		_begin_attack("solar_barrage")
+	elif phase >= 3 and _ready_cd("cataclysm"):
 		_begin_attack("cataclysm")
+	elif phase >= 2 and _ready_cd("fault_star"):
+		_begin_attack("fault_star")
 	elif phase >= 2 and _ready_cd("discharge"):
 		_begin_attack("discharge")
-	elif dist < 7.5 and _ready_cd("cleave"):
+	elif dist < 8.5 and _ready_cd("cleave"):
 		_begin_attack("cleave")
 	elif _ready_cd("curtain"):
 		_begin_attack("curtain")
+	elif phase >= 2 and _summon_cd <= 0.0 and _count_live_adds() < (2 if phase == 2 else 3):
+		_summon_cd = 24.0 if phase == 2 else 22.0
+		var sq: Array[int] = []
+		if phase == 2:
+			sq.assign([Kind.SENTRY, Kind.SLAYER])
+		else:
+			sq.assign([Kind.SLAYER, Kind.MYSTIC, Kind.SENTRY])
+		_summon_tactical_wave(sq, 3 if phase == 2 else 4)
 
 # --------------------------------------------------------------------------------------------
 # Attack Lifecycle
@@ -493,12 +508,35 @@ func _begin_attack(name_: String) -> void:
 			col = Color(0.85, 0.96, 1.0)
 			if _pillars.is_empty():
 				_spawn_cover_pillars()
-			_emit_popup(global_position + Vector3(0.0, 5.4, 0.0), "CORE DISCHARGE — USE PILLARS!", Color(0.6, 0.95, 1.0))
-			_emit_indicator(0, global_position, 0.0, arch_discharge_radius, 0.0, tele_t, Color(0.45, 0.9, 1.0))
+			_emit_popup(global_position + Vector3(0.0, BODY_HEIGHT[kind] + 0.8, 0.0), "CORE DISCHARGE — USE PILLARS!", Color(1.0, 0.86, 0.32))
+			_emit_indicator(0, global_position, 0.0, arch_discharge_radius, 0.0, tele_t, Color(1.0, 0.78, 0.24))
 		"cataclysm":
 			_cataclysm_orbs_fired = false
 			_locked_pos = _predict_target(0.6)
-			_emit_indicator(0, _locked_pos, 0.0, arch_cataclysm_radius, 0.0, tele_t + 0.45, Color(0.45, 0.9, 1.0))
+			_emit_indicator(0, _locked_pos, 0.0, arch_cataclysm_radius, 0.0, tele_t + 0.45, Color(1.0, 0.82, 0.22))
+		"fault_star":
+			col = Color(1.0, 0.76, 0.16)
+			_boss_lane_dirs.clear()
+			var rays: int = 5 if phase < 3 else 6
+			var base_a: float = atan2(-_locked_dir.x, -_locked_dir.z)
+			for ri: int in range(rays):
+				var a: float = base_a + TAU * float(ri) / float(rays)
+				var d: Vector3 = Vector3(-sin(a), 0.0, -cos(a))
+				_boss_lane_dirs.append(d)
+				_emit_indicator(1, global_position, a, 18.5, 2.5, tele_t, Color(1.0, 0.78, 0.18))
+		"solar_barrage":
+			col = Color(1.0, 0.90, 0.32)
+			_boss_rain_pts.clear()
+			for p: Node3D in _players():
+				_boss_rain_pts.append(_predict_target(0.65) if p == _target else p.global_position)
+			var extra_s: int = maxi(4, 6 - _boss_rain_pts.size())
+			for si: int in range(extra_s):
+				var ang: float = TAU * float(si) / float(extra_s) + randf_range(-0.3, 0.3)
+				var pt: Vector3 = global_position + Vector3(cos(ang), 0.0, sin(ang)) * randf_range(7.0, 15.0)
+				pt.y = global_position.y
+				_boss_rain_pts.append(pt)
+			for spt: Vector3 in _boss_rain_pts:
+				_emit_indicator(0, spt, 0.0, 3.5, 0.0, tele_t, Color(1.0, 0.84, 0.24))
 	if multiplayer.has_multiplayer_peer():
 		_tele_light_rpc.rpc(true, col)
 	else:
@@ -658,10 +696,31 @@ func _do_impact() -> void:
 		"discharge":
 			_do_core_discharge()
 		"cataclysm":
-			_emit_blast(global_position, arch_cataclysm_radius, Color(0.45, 0.92, 1.0))
+			_emit_blast(global_position, arch_cataclysm_radius, Color(1.0, 0.80, 0.22))
 			for p: Node3D in _players():
 				if _flat(p.global_position - global_position).length() <= arch_cataclysm_radius and _grounded(p):
 					_hurt(p, arch_cataclysm_damage, true)
+		"fault_star":
+			_strike_boss_lanes(_boss_lane_dirs, 18.5, 2.5, 46.0, Color(1.0, 0.78, 0.18), false)
+			if get_parent() != null:
+				for d: Vector3 in _boss_lane_dirs:
+					var mid: Vector3 = global_position + d * 7.5 + Vector3(0.0, 0.4, 0.0)
+					VfxManager.spawn_material_chunks(get_parent(), mid, Vector3.UP, global_position.y, "stone", Color(0.54, 0.48, 0.36), Color(1.0, 0.82, 0.24), 2, 1.15)
+					VfxManager.spawn_smoke_plume(get_parent(), mid, Color(0.46, 0.42, 0.34), 2, 1.0, 1.9, 0.85, Color(1.0, 0.80, 0.20, 0.45))
+		"solar_barrage":
+			for spt: Vector3 in _boss_rain_pts:
+				_emit_blast(spt, 3.5, Color(1.0, 0.84, 0.24))
+				if get_parent() != null:
+					VfxManager.spawn_material_chunks(get_parent(), spt + Vector3(0.0, 0.6, 0.0), Vector3.UP, global_position.y, "stone", Color(0.52, 0.46, 0.35), Color(1.0, 0.86, 0.26), 2, 1.1)
+					VfxManager.spawn_smoke_plume(get_parent(), spt + Vector3(0.0, 0.4, 0.0), Color(0.48, 0.44, 0.34), 2, 1.1, 2.0, 0.85, Color(1.0, 0.86, 0.26, 0.50))
+				for p: Node3D in _players():
+					if _flat(p.global_position - spt).length() <= 3.5 and _grounded(p):
+						_hurt(p, 46.0, true)
+			# Sweeping 12-orb golden spiral bullet-hell ring
+			var ring_o: Vector3 = global_position + Vector3(0.0, 1.15, 0.0)
+			for k: int in range(12):
+				var ang: float = TAU * float(k) / 12.0 + 0.25
+				_fire_orb(ring_o, Vector3.FORWARD.rotated(Vector3.UP, ang), 13.5, 18.0, Color(1.0, 0.84, 0.22))
 
 func _slayer_claw_cone() -> void:
 	var f: Vector3 = _fwd()
