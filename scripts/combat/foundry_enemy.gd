@@ -176,6 +176,7 @@ var _orb_seq: int = 0
 var _quake_front: float = 0.0
 var _flame_hit_cd: Dictionary = {}
 var _summon_cd: float = 0.0
+var damage_parts: EnemyDamageParts = null
 
 func configure(p_kind: int, p_hp_mult: float, p_dmg_mult: float) -> void:
 	kind = p_kind
@@ -218,6 +219,12 @@ func _build_capsule() -> void:
 				if _anim.has_animation(clip_name):
 					_anim.get_animation(clip_name).loop_mode = Animation.LOOP_LINEAR
 		_fit_model()
+
+	damage_parts = EnemyDamageParts.new()
+	damage_parts.name = "DamageParts"
+	add_child(damage_parts)
+	damage_parts.setup(kind, rad, body_h, max_health)
+
 	_hp_label = Label3D.new()
 	_hp_label.position = Vector3(0.0, body_h + 0.5, 0.0)
 	_hp_label.font_size = 30
@@ -432,8 +439,57 @@ func _despawn_rpc() -> void:
 func _tether_rpc(ally_name: String) -> void:
 	_tether_name = ally_name
 
-func _process(_delta: float) -> void:
+@rpc("authority", "call_local", "reliable")
+func _crack_armor_part_rpc(part_idx: int, hp_ratio: float) -> void:
+	if damage_parts != null:
+		damage_parts.apply_part_crack_visual(part_idx, hp_ratio)
+
+@rpc("authority", "call_local", "reliable")
+func _break_armor_part_rpc(part_idx: int, hit_dir: Vector3) -> void:
+	if damage_parts == null:
+		return
+	var info: Dictionary = damage_parts.break_part(part_idx, hit_dir, get_parent(), global_position.y)
+	if not info.is_empty():
+		var wpos: Vector3 = info["world_pos"] as Vector3
+		var lbl: String = str(info["label"])
+		var col: Color = (info["core_color"] as Color).lerp(Color(1.0, 0.92, 0.35), 0.45)
+		VfxManager.spawn_popup(get_parent(), wpos + Vector3(0.0, 0.45, 0.0), "%s BROKEN!" % lbl, col)
+		_update_label()
+
+@rpc("authority", "call_local", "reliable")
+func _core_crit_fx_rpc(pos: Vector3, label: String, col: Color) -> void:
+	VfxManager.spawn_burst(get_parent(), pos, col, 0.16, 1.35, 0.22)
+	VfxManager.spawn_popup(get_parent(), pos + Vector3(0.0, 0.55, 0.0), label, col.lightened(0.22))
+
+@rpc("authority", "call_local", "reliable")
+func _death_armor_finish_rpc() -> void:
+	if damage_parts == null:
+		return
+	# Pop one remaining intact plate dramatically on death if any is still attached
+	for i: int in range(damage_parts.get_part_count()):
+		if not damage_parts.is_part_broken(i):
+			var out_dir: Vector3 = (damage_parts.get_part_world_pos(i) - global_position).normalized()
+			damage_parts.break_part(i, out_dir, get_parent(), global_position.y)
+			break
+	damage_parts.set_dead()
+
+func _process(delta: float) -> void:
 	_update_tether_visual()
+	if damage_parts != null:
+		damage_parts.tick(delta, health / maxf(1.0, max_health))
+
+func is_point_crit(world_hit_pos: Vector3) -> bool:
+	if damage_parts != null and damage_parts.is_point_exposed_core(world_hit_pos):
+		return true
+	return super.is_point_crit(world_hit_pos)
+
+func _update_label() -> void:
+	super._update_label()
+	if _hp_label == null or damage_parts == null:
+		return
+	var broken: int = damage_parts.get_broken_count()
+	if broken > 0:
+		_hp_label.text += " [%d CORE EXPOSED]" % broken if broken == 1 else " [%d CORES EXPOSED]" % broken
 
 func _update_tether_visual() -> void:
 	if kind != Kind.MEDIC:
@@ -482,11 +538,53 @@ func _exit_tree() -> void:
 func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool = false, stagger_sec: float = 0.0, hit_pos: Vector3 = Vector3.ZERO, attacker_peer: int = 0) -> void:
 	if ai == AI.DEAD:
 		return
+	var eff_amt: float = amount
+	var eff_crit: bool = is_crit
 	var st: float = stagger_sec
+
+	if _is_authority_host() and damage_parts != null and eff_amt > 0.01:
+		var part_res: Dictionary = damage_parts.evaluate_hit(hit_pos, eff_amt, health, max_health)
+		if bool(part_res["exposed_core_hit"]):
+			var core_mult: float = float(part_res["core_mult"])
+			eff_crit = true
+			# Scale raw amount so GymDummy's 1.5x crit multiplier lands on the exact unique core_mult (2.25x - 2.65x)
+			eff_amt *= (core_mult / EnemyDamageParts.CRIT_BASE_MULT)
+			var fx_pos: Vector3 = hit_pos if hit_pos != Vector3.ZERO else (global_position + Vector3(0.0, BODY_HEIGHT[kind] * 0.6, 0.0))
+			var c_lbl: String = str(part_res["core_label"])
+			var c_col: Color = part_res["core_color"] as Color
+			if multiplayer.has_multiplayer_peer():
+				_core_crit_fx_rpc.rpc(fx_pos, c_lbl, c_col)
+			else:
+				_core_crit_fx_rpc(fx_pos, c_lbl, c_col)
+
+		var newly_broken: Array = part_res["newly_broken"] as Array
+		if newly_broken.is_empty():
+			var dmg_idx: int = int(part_res["part_damaged_idx"])
+			if dmg_idx >= 0:
+				var ratio: float = float(part_res["part_hp_ratio"])
+				if multiplayer.has_multiplayer_peer():
+					_crack_armor_part_rpc.rpc(dmg_idx, ratio)
+				else:
+					_crack_armor_part_rpc(dmg_idx, ratio)
+		else:
+			for b_var: Variant in newly_broken:
+				var b_idx: int = int(b_var)
+				var part_wp: Vector3 = damage_parts.get_part_world_pos(b_idx)
+				var b_dir: Vector3 = _flat(part_wp - global_position)
+				if b_dir.length_squared() < 0.01:
+					b_dir = _fwd()
+				else:
+					b_dir = b_dir.normalized()
+				if multiplayer.has_multiplayer_peer():
+					_break_armor_part_rpc.rpc(b_idx, b_dir)
+				else:
+					_break_armor_part_rpc(b_idx, b_dir)
+			st = maxf(st, 0.38)
+
 	# Brute carries super-armour through its Boiler-Hammer Quake; the Weaver can only be staggered between attacks
 	if (kind == Kind.BRUTE and _attack == "quake" and (ai == AI.TELEGRAPH or ai == AI.ATTACK)) or (kind == Kind.WEAVER and (ai == AI.TELEGRAPH or ai == AI.ATTACK)):
 		st = 0.0
-	super.take_damage(amount, impulse, is_crit, st, hit_pos, attacker_peer)
+	super.take_damage(eff_amt, impulse, eff_crit, st, hit_pos, attacker_peer)
 	if _is_authority_host() and health <= 0.01:
 		_die()
 
@@ -519,10 +617,13 @@ func _die() -> void:
 	_attack = ""
 	_net_clip("death")
 	if multiplayer.has_multiplayer_peer():
+		_death_armor_finish_rpc.rpc()
 		_tele_light_rpc.rpc(false, Color.WHITE)
 		_tether_rpc.rpc("")
 		if kind == Kind.WEAVER:
 			_flame_rpc.rpc(false)
+	else:
+		_death_armor_finish_rpc()
 	_broadcast_status()
 
 func is_dead() -> bool:

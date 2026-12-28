@@ -118,6 +118,8 @@ func _cloak_rpc(on: bool) -> void:
 	_collect_meshes(_visual, meshes)
 	for mi: MeshInstance3D in meshes:
 		mi.transparency = 0.82 if on else 0.0
+	if damage_parts != null:
+		damage_parts.set_cloaked(on)
 
 @rpc("authority", "call_local", "reliable")
 func _beam_rpc(on: bool) -> void:
@@ -162,9 +164,10 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 	var st: float = stagger_sec
 	match kind:
 		Kind.BOAR:
+			var tusk_broken: bool = damage_parts != null and damage_parts.is_part_broken_by_id("tusk_faceplate")
 			if _concuss_t > 0.0:
 				amt *= boar_exposed_mult
-			elif hit_pos != Vector3.ZERO and _flat(hit_pos - global_position).normalized().dot(_fwd()) > 0.35:
+			elif not tusk_broken and hit_pos != Vector3.ZERO and _flat(hit_pos - global_position).normalized().dot(_fwd()) > 0.35:
 				amt *= (1.0 - boar_frontal_reduction)
 				st = 0.0
 		Kind.HAWK:
