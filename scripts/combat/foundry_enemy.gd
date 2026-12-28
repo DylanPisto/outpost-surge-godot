@@ -246,8 +246,9 @@ func _build_capsule() -> void:
 				if _anim.has_animation(clip_name):
 					_anim.get_animation(clip_name).loop_mode = Animation.LOOP_LINEAR
 		_fit_model()
-		gait_rig = EnemyGaitRig.new()
-		gait_rig.setup(kind, rad, MOVE_SPEED[kind], _visual, _find_skeleton(_visual), _anim)
+		if not is_boss():
+			gait_rig = EnemyGaitRig.new()
+			gait_rig.setup(kind, rad, MOVE_SPEED[kind], _visual, _find_skeleton(_visual), _anim)
 
 	damage_parts = EnemyDamageParts.new()
 	damage_parts.name = "DamageParts"
