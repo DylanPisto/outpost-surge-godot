@@ -177,6 +177,7 @@ var _quake_front: float = 0.0
 var _flame_hit_cd: Dictionary = {}
 var _summon_cd: float = 0.0
 var damage_parts: EnemyDamageParts = null
+var _elem_hit_fx_cd: float = 0.0
 
 func configure(p_kind: int, p_hp_mult: float, p_dmg_mult: float) -> void:
 	kind = p_kind
@@ -473,10 +474,17 @@ func _death_armor_finish_rpc() -> void:
 			break
 	damage_parts.set_dead()
 
+@rpc("authority", "call_local", "unreliable")
+func _damage_element_fx_rpc(pos: Vector3, out_dir: Vector3, is_core_crit: bool, power: float) -> void:
+	if damage_parts != null:
+		damage_parts.emit_hit_elements(pos, out_dir, get_parent(), global_position.y, is_core_crit, power)
+
 func _process(delta: float) -> void:
 	_update_tether_visual()
+	if _elem_hit_fx_cd > 0.0:
+		_elem_hit_fx_cd = maxf(0.0, _elem_hit_fx_cd - delta)
 	if damage_parts != null:
-		damage_parts.tick(delta, health / maxf(1.0, max_health))
+		damage_parts.tick(delta, health / maxf(1.0, max_health), get_parent(), global_position.y)
 
 func is_point_crit(world_hit_pos: Vector3) -> bool:
 	if damage_parts != null and damage_parts.is_point_exposed_core(world_hit_pos):
@@ -544,7 +552,8 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 
 	if _is_authority_host() and damage_parts != null and eff_amt > 0.01:
 		var part_res: Dictionary = damage_parts.evaluate_hit(hit_pos, eff_amt, health, max_health)
-		if bool(part_res["exposed_core_hit"]):
+		var core_hit: bool = bool(part_res["exposed_core_hit"])
+		if core_hit:
 			var core_mult: float = float(part_res["core_mult"])
 			eff_crit = true
 			# Scale raw amount so GymDummy's 1.5x crit multiplier lands on the exact unique core_mult (2.25x - 2.65x)
@@ -566,6 +575,20 @@ func take_damage(amount: float, impulse: Vector3 = Vector3.ZERO, is_crit: bool =
 					_crack_armor_part_rpc.rpc(dmg_idx, ratio)
 				else:
 					_crack_armor_part_rpc(dmg_idx, ratio)
+			# Shed elemental damage FX on weapon hits (smoke, melting wax, glowing green ooze, stone & metal chunks)
+			if eff_amt >= 4.0 and (_elem_hit_fx_cd <= 0.0 or core_hit):
+				_elem_hit_fx_cd = 0.07
+				var e_pos: Vector3 = hit_pos if hit_pos != Vector3.ZERO else (global_position + Vector3(0.0, BODY_HEIGHT[kind] * 0.55, 0.0))
+				var e_dir: Vector3 = _flat(e_pos - global_position)
+				if e_dir.length_squared() < 0.01:
+					e_dir = _fwd()
+				else:
+					e_dir = e_dir.normalized()
+				var pwr: float = clampf(0.82 + eff_amt / 65.0, 0.85, 1.45)
+				if multiplayer.has_multiplayer_peer():
+					_damage_element_fx_rpc.rpc(e_pos, e_dir, core_hit, pwr)
+				else:
+					_damage_element_fx_rpc(e_pos, e_dir, core_hit, pwr)
 		else:
 			for b_var: Variant in newly_broken:
 				var b_idx: int = int(b_var)

@@ -273,3 +273,251 @@ static func spawn_shotgun_blast_fx(parent: Node, pos: Vector3, dir: Vector3, col
 	tw.tween_property(ring, "position", pos + d * 0.95, 0.14)
 	tw.tween_property(rmat, "albedo_color:a", 0.0, 0.14)
 	tw.chain().tween_callback(ring.queue_free)
+
+# --------------------------------------------------------------------------------------------
+# Elemental Damage Effects: Smoke, Melting Wax, Glowing Green Ooze, Stone & Metal Chunks
+# --------------------------------------------------------------------------------------------
+
+class _ElementalDebris extends Node3D:
+	var vel: Vector3 = Vector3.ZERO
+	var ang_vel: Vector3 = Vector3.ZERO
+	var floor_y: float = 0.04
+	var age: float = 0.0
+	var max_life: float = 1.8
+	var bounces: int = 0
+	var restitution: float = 0.34
+	var splat_on_floor: bool = false
+	var splatted: bool = false
+	var base_scale: Vector3 = Vector3.ONE
+	var splat_scale: Vector3 = Vector3(2.3, 0.14, 2.3)
+
+	func _process(delta: float) -> void:
+		age += delta
+		if age >= max_life:
+			queue_free()
+			return
+		if not splatted:
+			vel.y -= 20.5 * delta
+			global_position += vel * delta
+			if not splat_on_floor:
+				rotate_x(ang_vel.x * delta)
+				rotate_y(ang_vel.y * delta)
+				rotate_z(ang_vel.z * delta)
+			else:
+				# Stretch molten wax / green ooze globs subtly along fall arc
+				var spd: float = clampf(vel.length() * 0.08, 0.0, 0.45)
+				scale = Vector3(base_scale.x * (1.0 - spd * 0.35), base_scale.y * (1.0 + spd), base_scale.z * (1.0 - spd * 0.35))
+			if global_position.y <= floor_y:
+				global_position.y = floor_y
+				if splat_on_floor:
+					splatted = true
+					vel = Vector3.ZERO
+					rotation = Vector3(0.0, randf() * TAU, 0.0)
+					scale = Vector3(base_scale.x * splat_scale.x, base_scale.y * splat_scale.y, base_scale.z * splat_scale.z)
+				elif absf(vel.y) > 1.1 and bounces < 3:
+					vel.y = absf(vel.y) * restitution
+					vel.x *= 0.62
+					vel.z *= 0.62
+					ang_vel *= 0.56
+					bounces += 1
+				else:
+					vel.y = 0.0
+					vel.x = lerpf(vel.x, 0.0, clampf(delta * 9.0, 0.0, 1.0))
+					vel.z = lerpf(vel.z, 0.0, clampf(delta * 9.0, 0.0, 1.0))
+					ang_vel = ang_vel.lerp(Vector3.ZERO, clampf(delta * 8.0, 0.0, 1.0))
+		if age > max_life * 0.66:
+			var t: float = clampf((age - max_life * 0.66) / (max_life * 0.34), 0.0, 1.0)
+			var target_s: Vector3 = Vector3(base_scale.x * splat_scale.x, base_scale.y * splat_scale.y, base_scale.z * splat_scale.z) if splatted else base_scale
+			scale = target_s * maxf(0.01, 1.0 - t)
+
+static func spawn_smoke_plume(parent: Node, pos: Vector3, color: Color = Color(0.24, 0.22, 0.20), count: int = 3, radius_scale: float = 1.0, rise_speed: float = 1.8, life: float = 0.85, glow_color: Color = Color(0.0, 0.0, 0.0, 0.0)) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var n: int = clampi(count, 1, 8)
+	for i: int in range(n):
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		mi.name = "SmokePuff_%d" % i
+		var sph: SphereMesh = SphereMesh.new()
+		sph.radius = 0.42
+		sph.height = 0.84
+		sph.radial_segments = 10
+		sph.rings = 6
+		mi.mesh = sph
+
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var shade_jit: float = randf_range(0.88, 1.14)
+		mat.albedo_color = Color(clampf(color.r * shade_jit, 0.0, 1.0), clampf(color.g * shade_jit, 0.0, 1.0), clampf(color.b * shade_jit, 0.0, 1.0), randf_range(0.46, 0.68))
+		if glow_color.a > 0.01:
+			mat.emission_enabled = true
+			mat.emission = Color(glow_color.r, glow_color.g, glow_color.b)
+			mat.emission_energy_multiplier = glow_color.a * 1.4
+		mi.material_override = mat
+
+		var off: Vector3 = Vector3(randf_range(-0.28, 0.28), randf_range(-0.12, 0.22), randf_range(-0.28, 0.28)) * radius_scale
+		mi.position = pos + off
+		var s0: float = randf_range(0.24, 0.42) * radius_scale
+		var s1: float = randf_range(0.95, 1.55) * radius_scale
+		mi.scale = Vector3.ONE * s0
+		parent.add_child(mi, true)
+
+		var drift: Vector3 = Vector3(randf_range(-0.65, 0.65), rise_speed * randf_range(0.8, 1.35), randf_range(-0.65, 0.65))
+		var p_life: float = life * randf_range(0.82, 1.22)
+		var tw: Tween = parent.create_tween()
+		tw.set_parallel(true)
+		tw.tween_property(mi, "position", mi.position + drift * p_life, p_life).set_ease(Tween.EASE_OUT)
+		tw.tween_property(mi, "scale", Vector3.ONE * s1, p_life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		tw.tween_property(mat, "albedo_color:a", 0.0, p_life)
+		tw.chain().tween_callback(mi.queue_free)
+
+static func spawn_melting_wax_splatter(parent: Node, pos: Vector3, out_dir: Vector3, floor_y: float = 0.02, count: int = 4, power: float = 1.0) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var dir_n: Vector3 = out_dir.normalized() if out_dir.length_squared() > 0.001 else Vector3(1.0, 0.0, 0.0)
+	var n: int = clampi(count, 1, 10)
+	for i: int in range(n):
+		var glob: _ElementalDebris = _ElementalDebris.new()
+		glob.name = "MeltingWaxGlob"
+		glob.splat_on_floor = true
+		glob.floor_y = floor_y + 0.02
+		glob.max_life = randf_range(1.65, 2.55)
+		glob.splat_scale = Vector3(randf_range(2.1, 3.1), 0.14, randf_range(2.1, 3.1))
+
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		var sph: SphereMesh = SphereMesh.new()
+		var r: float = randf_range(0.065, 0.135) * clampf(power, 0.75, 1.45)
+		sph.radius = r
+		sph.height = r * 2.2
+		sph.radial_segments = 8
+		sph.rings = 5
+		mi.mesh = sph
+
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		var hot: float = randf()
+		mat.albedo_color = Color(1.0, 0.62, 0.16).lerp(Color(1.0, 0.86, 0.34), hot)
+		mat.roughness = 0.18
+		mat.metallic = 0.05
+		mat.emission_enabled = true
+		mat.emission = Color(1.0, 0.48, 0.08).lerp(Color(1.0, 0.82, 0.24), hot)
+		mat.emission_energy_multiplier = randf_range(1.6, 2.6)
+		mi.material_override = mat
+		glob.add_child(mi)
+
+		var scatter: Vector3 = (dir_n + Vector3(randf_range(-0.85, 0.85), randf_range(-0.05, 0.38), randf_range(-0.85, 0.85))).normalized()
+		glob.vel = scatter * randf_range(2.2, 4.8) * power + Vector3(0.0, randf_range(0.8, 2.2), 0.0)
+		parent.add_child(glob, true)
+		glob.global_position = pos + Vector3(randf_range(-0.16, 0.16), randf_range(-0.14, 0.18), randf_range(-0.16, 0.16))
+		glob.base_scale = Vector3.ONE
+
+static func spawn_green_ooze_splatter(parent: Node, pos: Vector3, out_dir: Vector3, floor_y: float = 0.02, count: int = 4, power: float = 1.0) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var dir_n: Vector3 = out_dir.normalized() if out_dir.length_squared() > 0.001 else Vector3(1.0, 0.0, 0.0)
+	var n: int = clampi(count, 1, 10)
+	for i: int in range(n):
+		var glob: _ElementalDebris = _ElementalDebris.new()
+		glob.name = "GreenOozeGlob"
+		glob.splat_on_floor = true
+		glob.floor_y = floor_y + 0.02
+		glob.max_life = randf_range(1.75, 2.65)
+		glob.splat_scale = Vector3(randf_range(2.3, 3.4), 0.13, randf_range(2.3, 3.4))
+
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		var sph: SphereMesh = SphereMesh.new()
+		var r: float = randf_range(0.07, 0.145) * clampf(power, 0.75, 1.45)
+		sph.radius = r
+		sph.height = r * 2.1
+		sph.radial_segments = 8
+		sph.rings = 5
+		mi.mesh = sph
+
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		var hue_t: float = randf()
+		mat.albedo_color = Color(0.22, 0.98, 0.34).lerp(Color(0.68, 1.0, 0.24), hue_t)
+		mat.roughness = 0.14
+		mat.emission_enabled = true
+		mat.emission = Color(0.18, 1.0, 0.38).lerp(Color(0.62, 1.0, 0.22), hue_t)
+		mat.emission_energy_multiplier = randf_range(2.1, 3.2)
+		mi.material_override = mat
+		glob.add_child(mi)
+
+		var scatter: Vector3 = (dir_n + Vector3(randf_range(-0.9, 0.9), randf_range(-0.05, 0.42), randf_range(-0.9, 0.9))).normalized()
+		glob.vel = scatter * randf_range(2.4, 5.2) * power + Vector3(0.0, randf_range(0.9, 2.4), 0.0)
+		parent.add_child(glob, true)
+		glob.global_position = pos + Vector3(randf_range(-0.18, 0.18), randf_range(-0.14, 0.18), randf_range(-0.18, 0.18))
+		glob.base_scale = Vector3.ONE
+
+static func spawn_material_chunks(parent: Node, pos: Vector3, out_dir: Vector3, floor_y: float = 0.04, material_kind: String = "stone", base_color: Color = Color(0.52, 0.46, 0.36), accent_color: Color = Color(0.95, 0.74, 0.24), count: int = 3, power: float = 1.0) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var dir_n: Vector3 = out_dir.normalized() if out_dir.length_squared() > 0.001 else Vector3(1.0, 0.0, 0.0)
+	var n: int = clampi(count, 1, 9)
+	for i: int in range(n):
+		var chunk: _ElementalDebris = _ElementalDebris.new()
+		chunk.name = "Chunk_%s" % material_kind
+		chunk.splat_on_floor = false
+		chunk.floor_y = floor_y + 0.05
+		chunk.max_life = randf_range(1.45, 2.30)
+		chunk.restitution = 0.42 if material_kind == "metal" else (0.28 if material_kind == "stone" else 0.32)
+
+		var mat: StandardMaterial3D = StandardMaterial3D.new()
+		var mi: MeshInstance3D = MeshInstance3D.new()
+		var s_mul: float = clampf(power, 0.75, 1.55)
+		match material_kind:
+			"metal":
+				# Beveled/flat metallic iron, brass, copper, or CNC-alloy scrap plate with hot glowing edge
+				var box_m: BoxMesh = BoxMesh.new()
+				box_m.size = Vector3(randf_range(0.12, 0.26), randf_range(0.05, 0.12), randf_range(0.10, 0.22)) * s_mul
+				mi.mesh = box_m
+				mat.albedo_color = base_color.lerp(accent_color, 0.25 if (i % 2 == 0) else 0.0)
+				mat.metallic = 0.86
+				mat.roughness = 0.30
+				mat.emission_enabled = true
+				mat.emission = accent_color * 0.55
+				mat.emission_energy_multiplier = 0.85
+			"stone":
+				# Heavy chunky sandstone/granite rubble boulder (main block + chipped bevel corner)
+				var box_s: BoxMesh = BoxMesh.new()
+				box_s.size = Vector3(randf_range(0.11, 0.24), randf_range(0.10, 0.22), randf_range(0.11, 0.23)) * s_mul
+				mi.mesh = box_s
+				mat.albedo_color = base_color * randf_range(0.84, 1.12)
+				mat.metallic = 0.08
+				mat.roughness = 0.88
+				if i == 0:
+					mat.emission_enabled = true
+					mat.emission = accent_color * 0.45
+					mat.emission_energy_multiplier = 0.65
+				# Add jagged sub-facet to read as real fractured rock!
+				var sub: MeshInstance3D = MeshInstance3D.new()
+				var sub_b: BoxMesh = BoxMesh.new()
+				sub_b.size = box_s.size * 0.64
+				sub.mesh = sub_b
+				sub.position = Vector3(box_s.size.x * 0.28, box_s.size.y * 0.22, -box_s.size.z * 0.22)
+				sub.rotation_degrees = Vector3(24.0, 35.0, -18.0)
+				sub.material_override = mat
+				chunk.add_child(sub)
+			"bark":
+				# Long jagged petrified bark splinter
+				var box_k: BoxMesh = BoxMesh.new()
+				box_k.size = Vector3(randf_range(0.08, 0.16), randf_range(0.16, 0.30), randf_range(0.06, 0.12)) * s_mul
+				mi.mesh = box_k
+				mat.albedo_color = base_color * randf_range(0.86, 1.15)
+				mat.metallic = 0.06
+				mat.roughness = 0.86
+			_:
+				var box_d: BoxMesh = BoxMesh.new()
+				box_d.size = Vector3.ONE * (0.14 * s_mul)
+				mi.mesh = box_d
+				mat.albedo_color = base_color
+
+		mi.material_override = mat
+		chunk.add_child(mi)
+
+		var scatter: Vector3 = (dir_n + Vector3(randf_range(-0.85, 0.85), randf_range(0.25, 1.05), randf_range(-0.85, 0.85))).normalized()
+		chunk.vel = scatter * randf_range(3.6, 8.2) * power + Vector3(0.0, randf_range(2.0, 5.2) * power, 0.0)
+		chunk.ang_vel = Vector3(randf_range(-14.0, 14.0), randf_range(-14.0, 14.0), randf_range(-14.0, 14.0))
+		parent.add_child(chunk, true)
+		chunk.global_position = pos + Vector3(randf_range(-0.18, 0.18), randf_range(-0.15, 0.20), randf_range(-0.18, 0.18))
+		chunk.base_scale = Vector3.ONE
+

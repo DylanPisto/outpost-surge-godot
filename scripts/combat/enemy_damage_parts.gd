@@ -19,6 +19,8 @@ var enemy_max_hp: float = 200.0
 var _parts: Array[Dictionary] = []
 var _core_light: OmniLight3D = null
 var _pulse_t: float = 0.0
+var _ambient_fx_accum: float = 0.0
+var _ambient_toggle: int = 0
 var _dead: bool = false
 var _cloaked: bool = false
 
@@ -286,13 +288,27 @@ func break_part(part_idx: int, hit_dir: Vector3, world_parent: Node, floor_y: fl
 		_core_light.light_color = p["core_color"] as Color
 		_core_light.light_energy = clampf(1.35 + float(get_broken_count()) * 0.45, 0.0, 3.2)
 
-	# Burst VFX right at the shattered armor socket
+	# Burst VFX + full biome elemental shatter (smoke, melting wax, glowing green ooze, stone/metal chunks)
 	if world_parent != null and is_instance_valid(world_parent):
 		var burst_col: Color = p["core_color"] as Color
 		var sz: Vector3 = p["size"] as Vector3
 		var b_rad: float = clampf(sz.length() * 1.8, 0.75, 2.6)
 		VfxManager.spawn_burst(world_parent, world_pos, burst_col, 0.22, b_rad, 0.28)
 		VfxManager.spawn_burst(world_parent, world_pos, p["armor_color"] as Color, 0.16, b_rad * 0.75, 0.20)
+		var sig: Dictionary = get_element_signature(enemy_kind)
+		var out_d: Vector3 = hit_dir.normalized() if hit_dir.length_squared() > 0.01 else Vector3(1.0, 0.0, 0.0)
+		var smoke_col: Color = sig["smoke_color"] as Color
+		var smoke_glow: Color = sig["smoke_glow"] as Color
+		VfxManager.spawn_smoke_plume(world_parent, world_pos, smoke_col, 4, clampf(0.85 + body_radius * 0.45, 0.85, 1.9), 2.0, 1.05, smoke_glow)
+		if bool(sig["has_wax"]):
+			VfxManager.spawn_melting_wax_splatter(world_parent, world_pos, out_d, floor_y, 5, 1.15)
+		if bool(sig["has_ooze"]):
+			VfxManager.spawn_green_ooze_splatter(world_parent, world_pos, out_d, floor_y, 5, 1.15)
+		var c_kind: String = str(sig["chunk_kind"])
+		VfxManager.spawn_material_chunks(world_parent, world_pos, out_d, floor_y, c_kind, p["armor_color"] as Color, burst_col, 4, 1.18)
+		var sec_kind: String = str(sig["secondary_chunk_kind"])
+		if not sec_kind.is_empty():
+			VfxManager.spawn_material_chunks(world_parent, world_pos, out_d, floor_y, sec_kind, sig["chunk_accent"] as Color, burst_col, 2, 1.05)
 
 	return {
 		"label": str(p["label"]),
@@ -301,7 +317,137 @@ func break_part(part_idx: int, hit_dir: Vector3, world_parent: Node, floor_y: fl
 		"world_pos": world_pos,
 	}
 
-func tick(delta: float, hp_fraction: float) -> void:
+func emit_hit_elements(hit_pos: Vector3, out_dir: Vector3, world_parent: Node, floor_y: float, is_core_crit: bool = false, power: float = 1.0) -> void:
+	## Called when the enemy takes damage to shed real elemental FX:
+	## billowing smoke, melting wax splatters, glowing green ooze splatters, and chunks of stone / metal / bark!
+	if world_parent == null or not is_instance_valid(world_parent):
+		return
+	var sig: Dictionary = get_element_signature(enemy_kind)
+	var pos: Vector3 = hit_pos if hit_pos != Vector3.ZERO else (global_position + Vector3(0.0, body_height * 0.55, 0.0))
+	var dir_n: Vector3 = out_dir.normalized() if out_dir.length_squared() > 0.01 else Vector3(1.0, 0.0, 0.0)
+	var pwr: float = clampf(power * (1.28 if is_core_crit else 1.0), 0.72, 1.55)
+
+	# 1. Smoke plume (dark furnace soot, green bioluminescent vapor, or stone-dust cloud)
+	var smoke_cnt: int = 3 if is_core_crit else 2
+	VfxManager.spawn_smoke_plume(
+		world_parent,
+		pos,
+		sig["smoke_color"] as Color,
+		smoke_cnt,
+		clampf(0.68 + body_radius * 0.30, 0.70, 1.50) * (1.2 if is_core_crit else 1.0),
+		1.75 if is_core_crit else 1.45,
+		0.90 if is_core_crit else 0.72,
+		sig["smoke_glow"] as Color
+	)
+
+	# 2. Melting wax splatter (Foundry enemies)
+	if bool(sig["has_wax"]):
+		VfxManager.spawn_melting_wax_splatter(world_parent, pos, dir_n, floor_y, 4 if is_core_crit else 2, pwr)
+
+	# 3. Glowing green ooze splatter (Canopy beasts, Arbor Fabricator, & Medic cauterizer)
+	if bool(sig["has_ooze"]):
+		VfxManager.spawn_green_ooze_splatter(world_parent, pos, dir_n, floor_y, 4 if is_core_crit else 2, pwr)
+
+	# 4. Physical tumbling chunks of metal, stone, or petrified bark
+	var c_kind: String = str(sig["chunk_kind"])
+	var c_cnt: int = 3 if is_core_crit else 2
+	VfxManager.spawn_material_chunks(
+		world_parent, pos, dir_n, floor_y, c_kind,
+		sig["chunk_color"] as Color, sig["chunk_accent"] as Color, c_cnt, pwr
+	)
+	if is_core_crit:
+		var sec_kind: String = str(sig["secondary_chunk_kind"])
+		if not sec_kind.is_empty():
+			VfxManager.spawn_material_chunks(
+				world_parent, pos, dir_n, floor_y, sec_kind,
+				sig["chunk_accent"] as Color, sig["chunk_color"] as Color, 2, pwr
+			)
+
+static func get_element_signature(p_kind: int) -> Dictionary:
+	## Unique elemental damage signature per enemy across all 16 kinds:
+	## - Foundry (0..4): furnace smoke + melting wax + hot metal chunks (Medic adds green bio-ooze!)
+	## - Canopy (5..10): glowing green ooze + green vapor smoke + bark/moss-stone/CNC metal chunks
+	## - Belfry (11..15): carved stone chunks + stone-dust/gold smoke + gold-metal rune shards
+	match p_kind:
+		0, 1, 3, 4: # Candle Archer, Sapper, Brute, Candle-Weaver
+			return {
+				"smoke_color": Color(0.18, 0.16, 0.15),
+				"smoke_glow": Color(1.0, 0.44, 0.08, 0.42),
+				"has_wax": true,
+				"has_ooze": false,
+				"chunk_kind": "metal",
+				"secondary_chunk_kind": "",
+				"chunk_color": Color(0.38, 0.32, 0.24) if p_kind != 3 else Color(0.24, 0.25, 0.28),
+				"chunk_accent": Color(1.0, 0.54, 0.12),
+			}
+		2: # Candle Medic — copper alembic metal + melting wax + glowing green medicinal ooze
+			return {
+				"smoke_color": Color(0.22, 0.26, 0.20),
+				"smoke_glow": Color(0.45, 0.96, 0.36, 0.45),
+				"has_wax": true,
+				"has_ooze": true,
+				"chunk_kind": "metal",
+				"secondary_chunk_kind": "",
+				"chunk_color": Color(0.70, 0.40, 0.24),
+				"chunk_accent": Color(0.48, 1.0, 0.44),
+			}
+		6: # Forest Bear — moss-stone chunks + glowing green ooze + spore smoke
+			return {
+				"smoke_color": Color(0.18, 0.32, 0.20),
+				"smoke_glow": Color(0.26, 1.0, 0.38, 0.50),
+				"has_wax": false,
+				"has_ooze": true,
+				"chunk_kind": "stone",
+				"secondary_chunk_kind": "bark",
+				"chunk_color": Color(0.28, 0.34, 0.24),
+				"chunk_accent": Color(0.32, 1.0, 0.42),
+			}
+		10: # Arbor Fabricator (Boss) — CNC alloy metal chunks + glowing green ooze + overheated reactor smoke
+			return {
+				"smoke_color": Color(0.16, 0.26, 0.18),
+				"smoke_glow": Color(0.24, 1.0, 0.44, 0.55),
+				"has_wax": false,
+				"has_ooze": true,
+				"chunk_kind": "metal",
+				"secondary_chunk_kind": "stone",
+				"chunk_color": Color(0.22, 0.32, 0.24),
+				"chunk_accent": Color(0.36, 1.0, 0.42),
+			}
+		5, 7, 8, 9: # Stag, Boar, Lynx, Hawk — glowing green ooze + green mist smoke + bark/chitin chunks
+			return {
+				"smoke_color": Color(0.18, 0.30, 0.22),
+				"smoke_glow": Color(0.22, 1.0, 0.46, 0.46),
+				"has_wax": false,
+				"has_ooze": true,
+				"chunk_kind": "bark",
+				"secondary_chunk_kind": "",
+				"chunk_color": Color(0.30, 0.24, 0.17) if p_kind != 8 else Color(0.16, 0.22, 0.24),
+				"chunk_accent": Color(0.28, 1.0, 0.48),
+			}
+		11, 12, 13, 14, 15: # Belfry Gargoyles & Stone Archdemon — carved stone boulders + stone-dust/gold smoke + gold metal trim
+			return {
+				"smoke_color": Color(0.46, 0.42, 0.34),
+				"smoke_glow": Color(1.0, 0.78, 0.22, 0.38),
+				"has_wax": false,
+				"has_ooze": false,
+				"chunk_kind": "stone",
+				"secondary_chunk_kind": "metal",
+				"chunk_color": Color(0.54, 0.48, 0.36),
+				"chunk_accent": Color(0.96, 0.78, 0.24),
+			}
+		_:
+			return {
+				"smoke_color": Color(0.24, 0.22, 0.20),
+				"smoke_glow": Color(1.0, 0.50, 0.14, 0.35),
+				"has_wax": true,
+				"has_ooze": false,
+				"chunk_kind": "metal",
+				"secondary_chunk_kind": "",
+				"chunk_color": Color(0.38, 0.38, 0.40),
+				"chunk_accent": Color(1.0, 0.52, 0.14),
+			}
+
+func tick(delta: float, hp_fraction: float, world_parent: Node = null, floor_y: float = 0.0) -> void:
 	_pulse_t += delta
 	if _dead:
 		for p: Dictionary in _parts:
@@ -313,6 +459,7 @@ func tick(delta: float, hp_fraction: float) -> void:
 
 	var urgency: float = 1.0 + (1.0 - clampf(hp_fraction, 0.0, 1.0)) * 1.4
 	var any_broken: bool = false
+	var first_broken_pos: Vector3 = Vector3.ZERO
 	for i: int in range(_parts.size()):
 		var p: Dictionary = _parts[i]
 		var anchor: Node3D = p["anchor"] as Node3D
@@ -328,6 +475,8 @@ func tick(delta: float, hp_fraction: float) -> void:
 			continue
 
 		any_broken = true
+		if first_broken_pos == Vector3.ZERO and anchor != null:
+			first_broken_pos = anchor.global_position
 		var core_node: Node3D = p["core_node"] as Node3D
 		if core_node != null:
 			var pop: float = float(p["expose_pop"])
@@ -365,6 +514,31 @@ func tick(delta: float, hp_fraction: float) -> void:
 
 	if _core_light != null and any_broken:
 		_core_light.light_energy = (1.45 + sin(_pulse_t * 6.0 * urgency) * 0.35) * (0.25 if _cloaked else 1.0)
+
+	# Continuous world-space elemental trail when enemy is damaged (<82% HP) or has exposed cores!
+	if world_parent != null and is_instance_valid(world_parent) and not _cloaked and (any_broken or hp_fraction < 0.82):
+		var interval: float = 0.26 if (any_broken and hp_fraction < 0.45) else (0.38 if any_broken else 0.58)
+		_ambient_fx_accum += delta
+		if _ambient_fx_accum >= interval:
+			_ambient_fx_accum = 0.0
+			_ambient_toggle += 1
+			var emit_pos: Vector3 = first_broken_pos if first_broken_pos != Vector3.ZERO else (global_position + Vector3(0.0, body_height * 0.58, 0.0))
+			var sig: Dictionary = get_element_signature(enemy_kind)
+			var out_d: Vector3 = Vector3(randf_range(-1.0, 1.0), 0.1, randf_range(-1.0, 1.0)).normalized()
+			if _ambient_toggle % 2 == 0:
+				# Rising smoke / green vapor / stone dust from wounded body
+				VfxManager.spawn_smoke_plume(
+					world_parent, emit_pos, sig["smoke_color"] as Color, 1,
+					clampf(0.55 + body_radius * 0.25, 0.55, 1.25), 1.55, 0.78, sig["smoke_glow"] as Color
+				)
+			else:
+				# Dripping melting wax, dripping glowing green ooze, or crumbling stone crumbs onto floor
+				if bool(sig["has_wax"]):
+					VfxManager.spawn_melting_wax_splatter(world_parent, emit_pos, out_d, floor_y, 1, 0.42)
+				elif bool(sig["has_ooze"]):
+					VfxManager.spawn_green_ooze_splatter(world_parent, emit_pos, out_d, floor_y, 1, 0.42)
+				else:
+					VfxManager.spawn_material_chunks(world_parent, emit_pos, out_d, floor_y, str(sig["chunk_kind"]), sig["chunk_color"] as Color, sig["chunk_accent"] as Color, 1, 0.45)
 
 # --------------------------------------------------------------------------------------------
 # Physical Debris Spawner
